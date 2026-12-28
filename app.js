@@ -240,7 +240,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'dad', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -250,6 +250,7 @@ function draw() {
   for (const n of document.querySelectorAll('nav a,#dadlink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
+  else if (r.view === 'covers') $('#main').innerHTML = covers();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
   else if (r.view === 'add') { if (!$('#edit')) $('#main').innerHTML = `<div class="panel">${form(null)}</div>`; }
   else {
@@ -320,11 +321,11 @@ function now() {
   return `<button type="button" class="tab" data-k="tab" data-do="raise" style="${paint(l[0])}" aria-label="Show what you are reading now"><i>${icon(symbol(l[0]))}</i><span>${esc(l.length > 1 ? `${l.length} books on the go` : l[0].title)}</span>${icon('up')}</button><div class="dock">${l.map((b) => {
     const row = b.series ? inOrder(b.series) : [], n = nextOf(b), queue = n ? row.filter((x) => x.num > b.num).slice(0, 12) : [];
     const gap = n && Number.isInteger(b.num) && n.num > b.num + 1 ? `Book ${b.num + 1} isn't on your shelves` : '';
-    return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span></button>
+    return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</button>
 <div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.length < 8 ? `<span class="dots" aria-hidden="true">${row.map((x) => `<i class="${state(x)}"></i>`).join('')}</span>` : ''}<span class="words">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</span></button>` : ''}</div></div>
 <div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall', LIKED)}${METERS.map(([m, w, ask]) => miniBar(b, m, w, ask)).join('')}</div>
 <button type="button" class="lower" data-k="lower-${esc(b.id)}" data-do="lower" aria-label="Put this panel away">${icon('down')}</button>
-<div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span></button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
+<div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span>${front(x)}</button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
   }).join('')}</div>`;
 }
 /** The books in the All books list, in the order they stand there. */
@@ -387,7 +388,7 @@ function card(b) {
   const ts = tagsOf(b), blankMeters = METERS.every(([m]) => val(b, m) == null), any = METERS.some(([m]) => b['her_' + m] != null) || b.rating != null;
   const all = { ...TAGS, ...(ownTags().length ? { 'Your own': ownTags() } : {}) };
   const at = trail.indexOf(b.id), arrow = (k, id, w) => `<button type="button" data-k="step-${k}" data-do="step" data-v="${esc(id)}" aria-label="${w}"${id ? '' : ' disabled'}>${icon(k)}</button>`;
-  return `<div class="cardbar">${arrow('prev', trail[at - 1], 'Previous book')}<span>${at < 0 ? '' : `${at + 1} of ${trail.length}`}</span>${arrow('next', at < 0 ? '' : trail[at + 1], 'Next book')}<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button></div><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span></div><div><h2>${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p>${b.series ? `<p class="soft">${esc(b.num != null ? `${b.series}, book ${b.num}` : b.series)}</p>` : ''}</div></div>
+  return `<div class="cardbar">${arrow('prev', trail[at - 1], 'Previous book')}<span>${at < 0 ? '' : `${at + 1} of ${trail.length}`}</span>${arrow('next', at < 0 ? '' : trail[at + 1], 'Next book')}<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button></div><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</div><div><h2>${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p>${b.series ? `<p class="soft">${esc(b.num != null ? `${b.series}, book ${b.num}` : b.series)}</p>` : ''}</div></div>
 <p style="margin-top:10px"><button type="button" class="chip kind" data-do="kindfind" data-v="${symbol(b)}" title="Show every book of this kind">${icon(symbol(b))}${KINDS[symbol(b)]}</button></p>
 ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check)} <button type="button" class="plain" data-do="checked">Done</button></p>` : ''}
 <h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>
@@ -407,6 +408,60 @@ function form(b) {
 <div class="two"><label>Number in series<input name="num" type="number" min="0" step="any" value="${esc(x.num)}"></label><label>Shelf<select name="shelf">${options([['', 'No shelf yet'], ...shelfCodes().map((s) => [s, shortShelf(s)])], x.shelf || '')}</select></label></div>
 <div class="two"><label>Genre<select name="genre">${options(Object.keys(GENRES).map((g) => [g, g]), x.genre)}</select></label>${b ? '' : `<label>Read it?<select name="state">${options(STATES.map((s) => [s, s]), x.state)}</select></label>`}</div>
 <p class="soft" style="margin-top:12px">Shelf codes: B3 is the right cabinet, shelf 3, front row. B3B is the row behind it.</p><div class="row"><button class="main">${b ? 'Save' : 'Add to the library'}</button><button type="button" data-do="cancel">Cancel</button></div></form>`;
+}
+/* ---------- front covers, from Open Library ---------- */
+const picture = (id, size = 'M') => `https://covers.openlibrary.org/b/id/${encodeURIComponent(id)}-${size}.jpg?default=false`;
+/** A book's real cover, laid over the drawn one, which shows through if the picture cannot load. */
+const front = (b) => /^\d+$/.test(b.cover || '') ? `<img class="front" src="${picture(b.cover)}" alt="" loading="lazy">` : '';
+document.addEventListener('error', (e) => { if (e.target.matches?.('img.front')) e.target.remove(); }, true);
+let hunt = null; // {code, busy, note, items: [{b, ids, at, use, sure, work}]}
+const bare = (s) => plain(s).replace(/\(.*?\)/g, ' ').replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(the|a|an) /, '');
+const surname = (b) => bare((b.author || '').split(/,| and /)[0]).split(' ').at(-1);
+let asked = 0;
+/** Open Library allows one question a second, and prefers several books in each. */
+async function library(path) {
+  await new Promise((r) => setTimeout(r, Math.max(0, asked + 1100 - Date.now()))); asked = Date.now();
+  const r = await fetch('https://openlibrary.org' + path);
+  if (!r.ok) throw new Error(r.status === 429 || r.status === 403 ? 'Open Library asks us to slow down. Wait five minutes, then try this row again.' : `Open Library answered ${r.status}. Try again in a few minutes.`);
+  return r.json();
+}
+/** The best answers for one book. Sure means the same title and the same author. */
+function matches(b, docs) {
+  const t = bare(b.title), who = surname(b);
+  return docs.filter((d) => d.cover_i).map((d) => {
+    const x = bare(d.title), same = x === t, near = same || Math.min(x.length, t.length) > 5 && (x.startsWith(t + ' ') || t.startsWith(x + ' ') || t.endsWith(' ' + x)), author = !!who && (d.author_name || []).some((a) => bare(a).split(' ').includes(who));
+    return { id: String(d.cover_i), work: d.key, sure: same && author, rank: near ? (same ? 2 : 0) + (author ? 3 : 0) : -1 };
+  }).filter((m) => m.rank > 0).sort((a, b) => b.rank - a.rank);
+}
+async function findRow(code) {
+  const me = hunt = { code, busy: true, note: '', items: books().filter((b) => b.shelf === code && !b.cover).map((b) => ({ b, ids: [], at: 0, use: false, sure: false, work: '' })) }, l = me.items;
+  const fill = (part, docs) => { for (const i of part) { const m = matches(i.b, docs); if (!m.length || i.ids.length) continue; i.ids = [...new Set(m.map((x) => x.id))].slice(0, 6); i.work = m[0].work; i.sure = i.use = m[0].sure; } };
+  const words = (b) => b.title.replace(/\(.*?\)/g, ' ').replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim(), look = (q) => library(`/search.json?q=${encodeURIComponent(q)}&fields=key,title,author_name,cover_i&limit=100`);
+  const show = () => { if (hunt === me && route().view === 'covers') draw(); };
+  draw();
+  try {
+    for (let n = 0; n < l.length; n += 8) { const part = l.slice(n, n + 8); me.note = `Looking up ${n + 1} to ${n + part.length} of ${l.length}…`; show(); fill(part, (await look(part.map(({ b }) => `(title:"${words(b)}"${surname(b) && !/[^a-z]/.test(surname(b)) && b.author.split(/,| and /)[0].includes(' ') ? ` AND author:"${surname(b)}"` : ''})`).join(' OR '))).docs || []); if (hunt !== me) return; }
+    // whatever is still missing gets one looser question each
+    const left = l.filter((i) => !i.ids.length);
+    for (const [n, i] of left.entries()) { me.note = `Looking again for ${n + 1} of ${left.length} harder ones…`; show(); fill([i], (await look(`${words(i.b)} ${surname(i.b)}`)).docs || []); if (hunt !== me) return; }
+    me.note = '';
+  } catch (x) { me.note = x.message.startsWith('Open Library') ? x.message : 'Open Library could not be reached. Check the internet, then try this row again.'; }
+  me.busy = false; show();
+}
+/** Pictures of the other printings of the same book. */
+async function otherPictures(i) {
+  if (i.work && !i.more) { i.more = true; try { const e = await library(`${i.work}/editions.json?limit=100`); i.ids = [...new Set([...i.ids, ...(e.entries || []).flatMap((x) => x.covers || []).filter((c) => c > 0).map(String)])].slice(0, 40); } catch (x) { i.more = false; say(x.message.startsWith('Open Library') ? x.message : 'Open Library could not be reached.'); return; } }
+  if (i.ids.length < 2) return say('Open Library has only this picture.');
+  i.at = (i.at + 1) % i.ids.length; i.use = true; draw();
+}
+function covers() {
+  if (!db) return '';
+  const rows = shelfCodes().filter((s) => /^[AB]/.test(s)).sort((a, b) => a.slice(0, 2) < b.slice(0, 2) ? -1 : a.slice(0, 2) > b.slice(0, 2) ? 1 : a < b ? 1 : -1).map((s) => [s, books().filter((b) => b.shelf === s)]).filter(([, l]) => l.length), name = (s) => `${s.slice(0, 2)} ${s[3] === 'B' ? 'back' : 'front'}`, h = hunt, n = h ? h.items.filter((i) => i.use).length : 0;
+  return `<section class="hunt"><p><a href="#dad">Back to For Dad</a></p><h2>Covers</h2><p class="soft">Choose a row. The titles are looked up in <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>, you check the pictures, and only the ones you keep are saved.</p>
+<div class="rowpick">${rows.map(([s, l]) => { const done = l.filter((b) => b.cover).length; return `<button type="button" data-k="row-${s}" data-do="coverrow" data-v="${s}" ${press(h?.code === s)}${h?.busy ? ' disabled' : ''}><strong>${name(s)}</strong><span>${done} of ${l.length}</span></button>`; }).join('')}</div>
+${h ? `<h3>${name(h.code)}</h3><p role="status">${h.note ? esc(h.note) : h.items.length ? `${h.items.filter((i) => i.sure).length} look right. ${h.items.filter((i) => i.ids.length && !i.sure).length} need your eye. ${h.items.filter((i) => !i.ids.length).length} not found.` : 'Every book in this row has a cover.'}</p>
+<ul class="hunted">${h.items.map((i, k) => `<li class="${i.use ? 'use' : ''}"><div class="cover" style="${paint(i.b)}">${icon(symbol(i.b))}<span>${esc(i.b.title)}</span>${i.ids.length ? `<img class="front" src="${picture(i.ids[i.at])}" alt="Cover found for ${esc(i.b.title)}">` : ''}</div><p><strong>${esc(i.b.title)}</strong></p>${i.ids.length ? `${i.sure ? '' : '<p class="soft">Is this the right one?</p>'}<button type="button" data-k="use-${k}" data-do="coveruse" data-v="${k}" ${press(i.use)}>${i.use ? 'Keeping it' : 'Keep it'}</button><button type="button" class="plain" data-k="other-${k}" data-do="coverother" data-v="${k}">Other pictures</button>` : `<p class="soft">${h.busy ? 'Waiting…' : 'Not found'}</p>`}</li>`).join('')}</ul>
+${h.items.length && !h.busy ? `<div class="count stuck"><strong>${n} to keep</strong><button type="button" class="main" data-k="coversave" data-do="coversave"${n ? '' : ' disabled'}>Save this row</button></div>` : ''}` : ''}</section>`;
 }
 /* ---------- linking devices and backups ---------- */
 let offered = null, showQr = false, saves = null, sure = '', lastSave = null;
@@ -459,6 +514,7 @@ function readScores(text) {
 const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>This is the trial copy. It holds all ${books().length} books, so you can both try the app before it is set up on her devices. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
 <p>${link ? `Connected. ${queue.length ? 'Some changes are still waiting to go.' : 'Everything is saved to the sheet.'}${lastSync ? ` Last synced ${clock(lastSync)}.` : ''}` : 'Paste the web app link from Apps Script. This device then holds the key to the library.'}</p>
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
+${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => b.cover).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
 ${db ? '<h3>Add scores</h3><form id="addscores" class="stack"><label>Paste the scores from Claude. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}</div>`;
 
@@ -688,6 +744,10 @@ const DO = {
   qr: () => { showQr = !showQr; draw(); }, copylink: async () => { try { await navigator.clipboard.writeText(pairLink()); say('Copied. Send it only to your own device.'); } catch { say('Copying is blocked here. Scan the code instead.'); } },
   saves: () => request({ backups: 1 }, (a) => { saves = a.backups; }), backup: () => request({ backup: 1 }, (a) => { saves = a.backups; lastSave = newest(saves); say('Backed up.'); }),
   sure: (v) => { sure = v; draw(); $('[data-k=yes]')?.focus(); }, restore,
+  coverrow: (v) => { findRow(v); },
+  coveruse: (v) => { const i = hunt.items[v]; i.use = !i.use; draw(); },
+  coverother: (v) => otherPictures(hunt.items[v]),
+  coversave: () => { const l = hunt.items.filter((i) => i.use); hunt = null; changeAll(l.map((i) => ['Books', i.b.id, { cover: i.ids[i.at] }]), `${l.length} ${l.length === 1 ? 'cover' : 'covers'} saved.`); scrollTo(0, 0); },
   held: (v, e) => { if (!e.detail) DO.restore(v); else say('Keep holding until it fills.'); },
   home: () => { if (active()) DO.clear(); scrollTo(0, 0); },
   nolink: () => { offered = null; go('shelves'); },
