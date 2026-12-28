@@ -51,9 +51,10 @@ function save() {
 
 /* ---------- changes and undo ---------- */
 let undo = null;
-/** `also` is a second row that changes with the first, so one Undo puts both back. */
-function change(t, id, fields, words, also) {
-  const old = db[t].get(id), rows = [[t, id, fields], ...(also ? [also] : [])];
+/** Every row given changes together, so one Undo puts all of them back. */
+const change = (t, id, fields, words, also) => changeAll([[t, id, fields], ...(also ? [also] : [])], words);
+function changeAll(rows, words) {
+  const old = db[rows[0][0]].get(rows[0][1]);
   const was = rows.map(([t, id, fields]) => [t, id, Object.fromEntries(Object.keys(fields).map((f) => [f, db[t].get(id)?.[f] ?? null]))]);
   for (const r of rows) write(...r);
   undo = words && old ? was : null;
@@ -169,7 +170,8 @@ function onShelf(code) {
 function spineWords(b, all) {
   if (!b.series) return b.title;
   const kin = all.filter((x) => x.series === b.series).map((x) => x.title.split(' ')), w = b.title.split(' ');
-  for (let n = Math.min(w.length - 1, 6); n > 1; n--) if (kin.length > 2 && kin.filter((k) => w.slice(0, n).every((x, i) => k[i] === x)).length >= kin.length / 2) return w.slice(n).join(' ').replace(/^./, (c) => c.toUpperCase());
+  // never cut a title down to a bare number or "Collection 1", as in Malory Towers Collection 1
+  for (let n = Math.min(w.length - 1, 6); n > 1; n--) if (!/^(collection|book|volume|part)?\W*\d*$/i.test(w.slice(n).join(' ')) && kin.length > 2 && kin.filter((k) => w.slice(0, n).every((x, i) => k[i] === x)).length >= kin.length / 2) return w.slice(n).join(' ').replace(/^\d+[:.] /, '').replace(/^and /, '').replace(/^./, (c) => c.toUpperCase());
   return b.title;
 }
 
@@ -178,6 +180,9 @@ const blank = () => ({ q: '', m: {}, tags: [], any: false, genres: [], states: [
 let f = blank(), sort = 'match', cab = 'A', back = false, panel = false, editTags = false;
 const flipped = new Set(); // shelves turned round on their own, such as A1
 const OPS = { min: ['at least', (a, b) => a >= b], is: ['exactly', (a, b) => a === b], max: ['at most', (a, b) => a <= b] };
+const SAID = { min: (n) => `${n} or more`, max: (n) => `${n} or less`, is: (n) => `just ${n}` };
+/** Tapping the same level again takes the filter off. */
+function want(m, n) { const [op, was] = f.m[m] || ['min']; if (!n || was === n) delete f.m[m]; else f.m[m] = [op, n]; draw(); showFirst(); }
 const plain = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 function fits(b, x = f) {
   if (x.q && !plain([b.title, b.series, b.author, b.no, codeOf(b)].join(' ')).includes(plain(x.q.trim()))) return false;
@@ -206,9 +211,10 @@ function loosen() {
     const rest = { ...f.m }; delete rest[m];
     const c = n({ ...f, m: rest }); if (c) out.push([20, `${words(c)} without the ${label(m)} filter.`]);
   }
-  for (const [k, w] of [['q', 'your search words'], ['tags', 'the tags'], ['genres', 'the genre'], ['states', 'the read filter'], ['series', 'the series'], ['shelf', 'the shelf'], ['kind', 'the kind of story']]) {
+  for (const [k, w] of [['tags', 'the tags'], ['genres', 'the genre'], ['states', 'the read filter'], ['series', 'the series'], ['shelf', 'the shelf'], ['kind', 'the kind of story']]) {
     if (f[k].length) { const c = n({ ...f, [k]: blank()[k] }); if (c) out.push([20, `${words(c)} without ${w}.`]); }
   }
+  if (f.q && n({ ...f, q: '' })) out.push([10, 'Clear the search?']);
   return out.sort((a, b) => a[0] - b[0])[0]?.[1] || 'Try clearing the filters.';
 }
 const SORTS = {
@@ -226,7 +232,7 @@ const press = (on) => `aria-pressed="${!!on}"`;
 function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
-  for (const n of document.querySelectorAll('nav a')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
+  for (const n of document.querySelectorAll('nav a,#dadlink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
@@ -234,7 +240,7 @@ function draw() {
   else {
     // the search box is left alone while she types, or phone keyboards lose their place
     if (!$('#find') || a?.dataset?.k !== 'q') $('#main').innerHTML = `<div id="find">${findBar()}</div><div id="filters"></div><div id="view"></div><div id="now"></div>`;
-    $('#now').innerHTML = r.view === 'shelves' && !active() ? now() : '';
+    $('#now').innerHTML = r.view === 'shelves' && !active() && !panel ? now() : '';
     $('#filters').innerHTML = tools(); $('#view').innerHTML = r.view === 'books' ? list() : shelves();
   }
   const name = db?.Settings.get('library_name')?.value || 'Her Library';
@@ -242,7 +248,7 @@ function draw() {
   for (const [code, x] of scrolls) { const el = $(`.books[data-code="${code}"]`); if (el) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
-  status();
+  floor(); status();
 }
 const welcome = () => `<div class="panel stack"><h2>This library is empty</h2><p>Connect it to the Google Sheet and the books appear here. It takes one link, pasted once.</p><p><a href="#dad">Connect the library</a></p></div>`;
 
@@ -250,18 +256,18 @@ const findBar = () => `<div class="tools"><label class="find">${icon('search')}<
 <button type="button" data-k="panel" data-do="panel" aria-expanded="${panel}">${icon('sliders')}Filters</button></div>`;
 function tools() {
   const n = books().filter((b) => fits(b)).length, on = active();
-  return `${panel ? filters() : ''}${on ? `<div class="row count"><p role="status">${n} ${n === 1 ? 'book' : 'books'}${n ? '' : `. ${esc(loosen())}`}</p><button type="button" class="plain" data-do="clear">Clear all</button></div>` : ''}`;
+  return `${panel ? filters() : ''}${on ? `<div class="row count${panel ? ' stuck' : ''}"><p role="status">${n ? count(n) : `Nothing matches. ${esc(loosen())}`}</p><button type="button" class="plain" data-do="clear">Clear all</button>${panel && n ? '<button type="button" class="main" data-k="showthem" data-do="panel">Show them</button>' : ''}</div>` : ''}`;
 }
 function filters() {
   const saved = searches(), names = Object.keys(saved), own = ownTags();
-  const meter = ([m, w]) => { const [op, n] = f.m[m] || ['', 7]; return `<div class="meterf"><span>${w}</span><select data-k="op-${m}" data-in="op" data-m="${m}" aria-label="${w}, how much">${options([['', 'any'], ...Object.entries(OPS).map(([k, o]) => [k, o[0]])], op)}</select><select data-k="n-${m}" data-in="n" data-m="${m}" aria-label="${w}, out of 10"${op ? '' : ' disabled'}>${options([...Array(11).keys()].map((i) => [i, i]), n)}</select></div>`; };
+  const meter = ([m, w]) => { const [op, n] = f.m[m] || ['', 0], said = op ? SAID[op](n) : 'any'; return `<div class="meterf"><span>${w}</span><div class="bar" role="slider" tabindex="0" data-k="n-${m}" data-f="${m}" aria-label="${w}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${n}" aria-valuetext="${said}"><i><b class="h" style="width:${n * 10}%"></b></i></div><button type="button" data-k="op-${m}" data-do="fop" data-v="${m}"${op ? '' : ' disabled'} aria-label="${w}: ${said}. Change to more, less or exactly">${said}</button></div>`; };
   const tag = (t) => `<button type="button" class="chip" data-k="ft-${esc(t)}" data-do="ftag" data-v="${esc(t)}" ${press(f.tags.includes(t))}>${esc(t)}</button>`;
   return `<section class="filters" aria-label="Filters">
 ${names.length ? `<h3 style="margin-top:0">Saved searches</h3><div class="row">${names.map((x) => `<button type="button" class="chip" data-do="use" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>` : ''}
-<div class="cols"><div><h3>How much of each?</h3>${[['rating', 'Overall'], ...METERS].map(meter).join('')}</div>
+<div class="cols"><div><h3>How much of each?</h3><p class="soft" style="margin-bottom:6px">Tap or drag a bar to set the least you want.</p>${[['rating', 'Overall'], ...METERS].map(meter).join('')}</div>
 <div><h3>Have you read it?</h3><div class="row">${[...STATES, 'To check'].map((s) => `<button type="button" class="chip" data-k="fs-${s}" data-do="fstate" data-v="${s}" ${press(f.states.includes(s))}>${s}</button>`).join('')}</div>
 <h3>Genre</h3><div class="row">${Object.keys(GENRES).map((g) => `<button type="button" class="chip" data-k="fg-${g}" data-do="fgenre" data-v="${g}" ${press(f.genres.includes(g))}>${g}</button>`).join('')}</div>
-<h3>Series</h3><select data-k="series" data-in="series" aria-label="Series">${options([['', 'Any series'], ...seriesNames().map((s) => [s, s])], f.series)}</select>
+</div><div><h3>Series</h3><select data-k="series" data-in="series" aria-label="Series">${options([['', 'Any series'], ...seriesNames().map((s) => [s, s])], f.series)}</select>
 <h3>Kind of story</h3><select data-k="kind" data-in="kind" aria-label="Kind of story">${options([['', 'Any kind'], ...Object.entries(KINDS)], f.kind)}</select>
 <h3>Where</h3><select data-k="shelf" data-in="shelf" aria-label="Cabinet or shelf">${options([['', 'Anywhere'], ['-F', 'All front rows'], ['-B', 'All back rows'], ...Object.entries(PLACES), ...shelfCodes().map((s) => [s, shortShelf(s)])], f.shelf)}</select></div></div>
 <h3>Tags</h3>${Object.entries({ ...TAGS, ...(own.length ? { 'Your own': own } : {}) }).map(([g, ts]) => `<p class="soft" style="margin:10px 0 4px">${g}</p><div class="row">${ts.map(tag).join('')}</div>`).join('')}
@@ -276,8 +282,9 @@ function shelves() {
   const on = active(), sel = route().id, seg = (k, now, list) => `<div class="group" role="group">${list.map(([v, w]) => `<button type="button" data-k="${k}${v}" data-do="${k}" data-v="${v}" ${press(now === v)}>${w}</button>`).join('')}</div>`;
   const hits = (c, r) => on ? books().filter((b) => fits(b) && String(b.shelf).startsWith(c) && (!r || b.shelf.endsWith(r))).length : 0;
   const tag = (w, n) => on ? `${w} (${n})` : w, row = back ? 'B' : 'F', show = wide.matches ? CASES : [cab], rows = (r) => show.reduce((n, c) => n + hits(c, r), 0), every = books();
-  const spine = (b, i) => `<button type="button" class="spine ${state(b)}${on && !fits(b) ? ' dim' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(spineWords(b, every))}</span><em>${esc(b.num)}</em></button>`;
-  return `<section aria-label="Bookcase"><div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
+  const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 12 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
+  const tip = store.get('tip') ? '' : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
+  return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
 <div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case">${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div></div>`; }).join('')}</div></div>`).join('')}</div>
 <p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span></div></section>`;
 }
@@ -288,35 +295,51 @@ const nextOf = (b) => b.series && b.num != null ? inOrder(b.series).find((x) => 
 function now() {
   const l = books().filter((b) => state(b) === 'Reading');
   if (!l.length) return '<p class="now soft">Reading something? Open its card and tap Reading, and it stays pinned here.</p>';
-  return `<div class="dock">${l.map((b) => {
+  return `<button type="button" class="tab" data-k="tab" data-do="raise" style="${paint(l[0])}" aria-label="Show what you are reading now"><i>${icon(symbol(l[0]))}</i><span>${esc(l.length > 1 ? `${l.length} books on the go` : l[0].title)}</span>${icon('up')}</button><div class="dock">${l.map((b) => {
     const row = b.series ? inOrder(b.series) : [], n = nextOf(b), queue = n ? row.filter((x) => x.num > b.num).slice(0, 12) : [];
     const gap = n && Number.isInteger(b.num) && n.num > b.num + 1 ? `Book ${b.num + 1} isn't on your shelves` : '';
     return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span></button>
-<div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</button>` : ''}</div></div>
+<div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.length < 8 ? `<span class="dots" aria-hidden="true">${row.map((x) => `<i class="${state(x)}"></i>`).join('')}</span>` : ''}<span class="words">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</span></button>` : ''}</div></div>
 <div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall')}${METERS.map(([m, w]) => miniBar(b, m, w)).join('')}</div>
+<button type="button" class="lower" data-k="lower-${esc(b.id)}" data-do="lower" aria-label="Put this panel away">${icon('down')}</button>
 <div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span></button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
   }).join('')}</div>`;
 }
-function list() {
+/** The books in the All books list, in the order they stand there. */
+function listed() {
   const l = books().filter((b) => fits(b)), by = SORTS[sort][1], num = (b) => b.num ?? 1e9;
   l.sort((a, b) => { const x = by(a), y = by(b); return x < y ? -1 : x > y ? 1 : sort === 'series' && a.series ? num(a) - num(b) : plain(a.title).localeCompare(plain(b.title)); });
+  return l;
+}
+function pickBar(l) {
+  const last = [...picked].slice(-3).map((id) => db.Books.get(id)), off = picked.size ? '' : ' disabled';
+  return `<div class="pickbar" role="toolbar" aria-label="Chosen books"><div class="pile" aria-hidden="true">${last.map((b) => `<i style="${paint(b)}">${icon(symbol(b))}</i>`).join('')}</div><p role="status">${picked.size ? `${count(picked.size)} chosen` : 'Tap the books you want'}</p>
+<button type="button" data-k="pickall" data-do="pickall">${picked.size === l.length && l.length ? 'None' : `All ${l.length}`}</button><button type="button" data-k="p-read" data-do="pickstate" data-v="Read"${off}>Read</button><button type="button" data-k="p-unread" data-do="pickstate" data-v="Unread"${off}>Not read</button><select data-k="p-move" aria-label="Move them to a shelf"${off}>${options([['', 'Move to…'], ...shelfCodes().map((s) => [s, shortShelf(s)])], '')}</select><button type="button" class="main" data-k="p-done" data-do="pickmode">Done</button></div>`;
+}
+function list() {
+  const l = listed();
   const shown = Object.keys(f.m).filter((m) => m !== 'rating');
   const end = (b) => [...shown.map((m) => `${label(m)} ${val(b, m)}`), b.rating != null ? `Rated ${b.rating}` : '', shown.length ? '' : state(b) === 'Read' && timesRead(b) > 1 ? `Read ${times(timesRead(b))}` : state(b)].filter(Boolean).join('<br>');
-  return `<section aria-label="All books"><div class="tools"><label class="row"><span>Sort by</span><select data-k="sort" data-in="sort" style="width:auto">${options(Object.entries(SORTS).map(([k, s]) => [k, s[0]]), sort)}</select></label>${active() ? '' : `<p class="soft">${l.length} books</p>`}</div>
-<ul class="list">${l.map((b) => `<li><button type="button" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" style="${paint(b)}"><i>${icon(symbol(b))}</i><span><strong>${esc(b.title)}</strong><span class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</span></span><span class="end soft">${end(b)}<br>${esc(codeOf(b))}</span></button></li>`).join('')}</ul></section>`;
+  return `<section aria-label="All books"><div class="tools"><label class="row"><span>Sort by</span><select data-k="sort" data-in="sort" style="width:auto">${options(Object.entries(SORTS).filter(([k]) => active() || k !== 'match').map(([k, s]) => [k, s[0]]), sort === 'match' && !active() ? 'title' : sort)}</select></label>${active() ? '' : `<p class="soft">${l.length} books</p>`}<button type="button" data-k="pickmode" data-do="pickmode" ${press(picked)} style="margin-left:auto">${icon('select')}Select</button></div>
+${l.length ? '' : `<div class="empty"><div aria-hidden="true">${COLOURS.slice(0, 5).map((c) => `<i style="--g:${c}"></i>`).join('')}</div><button type="button" class="main" data-do="clear">Show every book</button></div>`}<ul class="list">${l.map((b) => `<li><button type="button" data-k="b-${esc(b.id)}" ${picked ? press(picked.has(b.id)) : ''} data-do="${picked ? 'pick' : 'open'}" data-v="${esc(b.id)}" style="${paint(b)}"><i>${icon(symbol(b))}</i><span><strong>${esc(b.title)}</strong><span class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</span></span><span class="end soft">${end(b)}<br>${esc(codeOf(b))}</span></button></li>`).join('')}</ul>${picked ? pickBar(l) : ''}</section>`;
 }
 
-let lastCard = '';
+let picked = null; // ids chosen in All books, or null when she is not choosing
+const count = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
+let lastCard = '', trail = [], stepping = false;
 function drawCard(r) {
   const el = $('#card'), b = db && r.id ? db.Books.get(r.id) : null;
   document.body.classList.toggle('open', !!b);
   if (!b) { el.hidden = true; el.innerHTML = ''; lastCard = ''; return; }
   if (editing === b.id) { if (!$('#edit', el)) el.innerHTML = form(b); el.hidden = false; return; }
-  const top = lastCard === b.id ? el.scrollTop : 0;
+  const step = stepping, top = lastCard === b.id || step ? el.scrollTop : 0;
+  stepping = false;
+  // the arrows keep the order from when the card was opened, so a book that no longer fits the filter can't break the chain
+  if (lastCard !== b.id && !step) trail = (r.view === 'books' ? listed() : onShelf(b.shelf).filter((x) => x.id === b.id || !active() || fits(x))).map((x) => x.id);
   el.innerHTML = card(b); const fresh = el.hidden; el.hidden = false; el.scrollTop = top;
   if (fresh) move(el, [{ transform: 'translateX(48px)', opacity: 0 }, {}]);
   if (lastCard !== b.id) el.querySelectorAll('.bar b').forEach((x, i) => move(x, [{ width: 0 }, {}], { duration: 600, delay: 80 + i * 40, fill: 'backwards' }));
-  if (lastCard !== b.id) { lastCard = b.id; el.focus({ preventScroll: true }); }
+  if (lastCard !== b.id) { lastCard = b.id; if (!step) el.focus({ preventScroll: true }); }
 }
 let editing = null;
 function bar(b, m, w) {
@@ -337,21 +360,22 @@ function readLog(b) {
     + (l.length ? `<ul class="log">${l.map((r) => `<li>Finished ${niceDate(r.finished)}<button type="button" class="plain" data-k="u-${esc(r.id)}" data-do="unlog" data-v="${esc(r.id)}" aria-label="Take ${niceDate(r.finished)} off the log">Remove</button></li>`).join('')}</ul>` : '');
 }
 const FITS = ['Too childish', 'A bit young', 'Just right', 'A bit hard', 'Too advanced'];
-const fitBar = (b) => `<div class="fit"><input type="range" min="1" max="5" step="any" data-k="fit" aria-labelledby="l-fit" value="${b.fit ?? 3}"${b.fit ? '' : ' class="unset"'} aria-valuetext="${b.fit ? FITS[b.fit - 1] : 'Not set yet'}"><div class="ends" aria-hidden="true"><span>Too childish</span><span>Just right</span><span>Too advanced</span></div><p>${b.fit ? `<strong>${FITS[b.fit - 1]}</strong> <button type="button" class="plain" data-do="nofit">Clear</button>` : '<span class="soft">Not set yet. Slide it, or tap the middle for just right.</span>'}</p></div>`;
+const fitBar = (b) => `<div class="fit"><input type="range" min="1" max="5" step="any" data-k="fit" aria-labelledby="l-fit" value="${b.fit ?? 3}"${b.fit ? '' : ' class="unset"'} aria-valuetext="${b.fit ? FITS[b.fit - 1] : 'Not set yet'}"><div class="ends" aria-hidden="true"><span>Too childish</span><span>Just right</span><span>Too advanced</span></div><p>${b.fit ? `<strong>${FITS[b.fit - 1]}</strong> <button type="button" class="plain" data-do="nofit">Clear</button>` : '<span class="soft">Tap to choose</span>'}</p></div>`;
 function card(b) {
   const ts = tagsOf(b), blankMeters = METERS.every(([m]) => val(b, m) == null), any = METERS.some(([m]) => b['her_' + m] != null) || b.rating != null;
   const all = { ...TAGS, ...(ownTags().length ? { 'Your own': ownTags() } : {}) };
-  return `<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span></div><div><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}</p><p class="soft">${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Number comes from the sheet'}</p></div></div>
-<h2 style="margin-top:18px">${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p><p class="soft">${esc([b.series && (b.num != null ? `${b.series}, book ${b.num}` : b.series), b.genre].filter(Boolean).join('. '))}</p>
+  const at = trail.indexOf(b.id), arrow = (k, id, w) => `<button type="button" data-k="step-${k}" data-do="step" data-v="${esc(id)}" aria-label="${w}"${id ? '' : ' disabled'}>${icon(k)}</button>`;
+  return `<div class="cardbar">${arrow('prev', trail[at - 1], 'Previous book')}<span>${at < 0 ? '' : `${at + 1} of ${trail.length}`}</span>${arrow('next', at < 0 ? '' : trail[at + 1], 'Next book')}<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button></div><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span></div><div><h2>${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p>${b.series ? `<p class="soft">${esc(b.num != null ? `${b.series}, book ${b.num}` : b.series)}</p>` : ''}</div></div>
 <p style="margin-top:10px"><button type="button" class="chip kind" data-do="kindfind" data-v="${symbol(b)}" title="Show every book of this kind">${icon(symbol(b))}${KINDS[symbol(b)]}</button></p>
 ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check)} <button type="button" class="plain" data-do="checked">Done</button></p>` : ''}
-<h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>${readLog(b)}
-<h3>Your rating</h3><div class="big">${bar(b, 'rating', 'Overall')}</div>
-<h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
-<h3>What's it like?</h3>${METERS.map(([m, w]) => bar(b, m, w)).join('')}
+<h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>
+<h3>Your ratings</h3>${bar(b, 'rating', 'Overall')}${METERS.map(([m, w]) => bar(b, m, w)).join('')}
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
+<h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
+<h3>How often?</h3>${readLog(b)}
 <h3>Tags</h3><div class="row">${ts.map((t) => `<button type="button" class="chip" data-k="t-${esc(t)}" data-do="tagfind" data-v="${esc(t)}" title="Show every book with this tag">${esc(t)}</button>`).join('')}<button type="button" class="plain" data-k="edittags" data-do="edittags" aria-expanded="${editTags}">${editTags ? 'Done' : ts.length ? 'Change tags' : 'Add tags'}</button></div>
 ${editTags ? `<div>${Object.entries(all).map(([g, l]) => `<p class="soft" style="margin:12px 0 4px">${g}</p><div class="row">${l.map((t) => `<button type="button" class="chip" data-k="e-${esc(t)}" data-do="tag" data-v="${esc(t)}" ${press(ts.includes(t))}>${esc(t)}</button>`).join('')}</div>`).join('')}<form id="newtag" class="row"><input name="tag" maxlength="24" required aria-label="A tag of your own" placeholder="A tag of your own" style="flex:1;width:auto"><button>Add</button></form></div>` : ''}
+<h3>Where it lives</h3><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}. ${esc(b.genre || '')}. ${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Its number comes from the sheet'}.</p>
 <h3>Something wrong?</h3><button type="button" data-do="edit">Change the details</button>`;
 }
 function form(b) {
@@ -383,7 +407,7 @@ const saveName = (n) => {
 const linked = () => `<div class="row"><button type="button" class="main" data-k="sync" data-do="syncnow">${icon('sync')}Sync now</button></div>
 <h3>Add another device</h3>${showQr ? `<div class="qr">${qrCode(pairLink())}</div><ol><li>On the tablet or phone, open the camera and point it at this code.</li><li>Open the link in Chrome.</li><li>Tap "Link this device".</li></ol><p class="soft">Anyone with this code can open the library, so don't share a picture of it.</p><div class="row"><button type="button" data-k="copy" data-do="copylink">Copy the link instead</button><button type="button" data-k="qr" data-do="qr">Hide the code</button></div>` : '<p>Show a code here, then scan it with the tablet or phone.</p><div class="row"><button type="button" data-k="qr" data-do="qr">Show the code</button></div>'}
 <h3>Backups</h3><p>The sheet saves a copy before the first change of each day, and keeps the last 14.</p><div class="row"><button type="button" data-k="backup" data-do="backup">Back up now</button>${saves ? '' : '<button type="button" data-k="saves" data-do="saves">Show the backups</button>'}</div>
-${saves ? saves.length ? `<ul class="saves">${saves.map((n) => `<li><span>${esc(saveName(n))}</span>${sure === n ? `<div class="stack"><p><strong>Put the whole library back to this copy?</strong> Changes made since then will be undone on every device. The library as it is now is saved first, so you can come back.</p><div class="row"><button type="button" class="main" data-k="yes" data-do="restore" data-v="${esc(n)}">Yes, restore it</button><button type="button" data-k="no" data-do="sure" data-v="">Cancel</button></div></div>` : `<button type="button" data-k="r-${esc(n)}" data-do="sure" data-v="${esc(n)}">Restore</button>`}</li>`).join('')}</ul>` : '<p class="soft">No backups yet. The first is made with the first change.</p>' : ''}`;
+${saves ? saves.length ? `<ul class="saves">${saves.map((n) => `<li><span>${esc(saveName(n))}</span>${sure === n ? `<div class="stack"><p><strong>Put the whole library back to this copy?</strong> Changes made since then will be undone on every device. The library as it is now is saved first, so you can come back.</p><div class="row"><button type="button" class="main holdit" data-k="yes" data-hold="restore" data-do="held" data-v="${esc(n)}"><span>Hold to restore</span></button><button type="button" data-k="no" data-do="sure" data-v="">Cancel</button></div></div>` : `<button type="button" data-k="r-${esc(n)}" data-do="sure" data-v="${esc(n)}">Restore</button>`}</li>`).join('')}</ul>` : '<p class="soft">No backups yet. The first is made with the first change.</p>' : ''}`;
 /** Asks the sheet for something only it can do, and says so plainly when it can't. */
 async function request(body, done) {
   try { const a = await ask(body); if (a.error) throw new Error(a.detail); done(a); draw(); }
@@ -439,13 +463,14 @@ const finishes = (b) => logOf(b).filter((r) => r.finished).sort((a, c) => a.fini
 /** Reads from before the log are only a number. A book ticked as Read with nothing else known counts as one. */
 const earlier = (b, done = finishes(b).length) => b.before ?? (state(b) === 'Read' && !done ? 1 : 0);
 const timesRead = (b) => { const n = finishes(b).length; return n + earlier(b, n); };
-function setState(b, s, words) {
+function stateRows(b, s) {
   // choosing an answer settles the question
   const q = 'Have you read this one?', asked = b.check?.includes(q) ? { check: b.check.replace(q, '').trim() || null } : {};
   const open = logOf(b).find((r) => r.started && !r.finished), id = open?.id || 'r' + crypto.randomUUID();
-  if (s === 'Reading') return change('Books', b.id, { state: s, before: earlier(b), ...asked }, words, ['Reads', id, { book_id: b.id, started: today() }]);
-  change('Books', b.id, { state: s, ...asked }, words, s === 'Read' && state(b) === 'Reading' ? ['Reads', id, { book_id: b.id, finished: today() }] : null);
+  if (s === 'Reading') return [['Books', b.id, { state: s, before: earlier(b), ...asked }], ['Reads', id, { book_id: b.id, started: today() }]];
+  return [['Books', b.id, { state: s, ...asked }], ...(s === 'Read' && state(b) === 'Reading' ? [['Reads', id, { book_id: b.id, finished: today() }]] : [])];
 }
+const setState = (b, s, words) => changeAll(stateRows(b, s), words);
 function setTimes(n) {
   const b = current(), done = finishes(b).length, v = Math.min(99, Math.max(done, Math.round(n) || 0));
   if (v !== timesRead(b)) change('Books', b.id, { before: v - done, ...(v && state(b) === 'Unread' ? { state: 'Read' } : {}) }, `Read ${times(v)}.`); else draw();
@@ -487,15 +512,27 @@ function theme(v) {
     + `<button type="button" data-k="th-Own" data-do="theme" data-v="Own" ${press(mine)}><i data-theme="${o.dark ? 'Night' : THEMES[0]}" style="${css(ownColours(o))}"></i>My own</button>`
     + (mine ? `<label class="hue">Slide to a colour<input type="range" min="0" max="359" data-k="hue" value="${o.h}"></label><div class="group"><button type="button" data-k="own-light" data-do="owndark" data-v="" ${press(!o.dark)}>Light</button><button type="button" data-k="own-dark" data-do="owndark" data-v="1" ${press(o.dark)}>Dark</button></div>` : '');
 }
+/** The new colours spread out from the button that was tapped. */
+function spread(from, apply) {
+  const r = $(from).getBoundingClientRect(), x = r.left + 30, y = r.top + r.height / 2, done = () => { apply(); $(from)?.focus(); };
+  if (!document.startViewTransition || still.matches) return done();
+  document.startViewTransition(done).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: 'cubic-bezier(.3,.6,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
+}
 const DO = {
-  theme: (v) => { store.set('theme', v); theme(v); $(`[data-k=th-${v}]`).focus(); },
-  owndark: (v) => { store.set('mytheme', { ...own(), dark: !!v }); theme('Own'); $(`[data-k=own-${v ? 'dark' : 'light'}]`).focus(); },
+  theme: (v) => { store.set('theme', v); spread(`[data-k=th-${v}]`, () => theme(v)); },
+  owndark: (v) => { store.set('mytheme', { ...own(), dark: !!v }); spread(`[data-k=own-${v ? 'dark' : 'light'}]`, () => theme('Own')); },
+  tip: () => { store.set('tip', true); const a = move($('.tip'), [{}, { opacity: 0, transform: 'translateY(-12px)' }], { duration: 180 }); if (a) a.onfinish = draw; else draw(); },
+  pickmode: () => { picked = picked ? null : new Set(); draw(); }, pick: (v) => { picked.has(v) ? picked.delete(v) : picked.add(v); draw(); },
+  pickall: () => { const l = listed(); picked = new Set(picked.size === l.length ? [] : l.map((b) => b.id)); draw(); },
+  pickstate: (v) => { const l = [...picked].map((id) => db.Books.get(id)); picked = null; changeAll(l.flatMap((b) => stateRows(b, v)), `${count(l.length)} marked as ${v.toLowerCase()}.`); },
   finish: (v) => { const b = db.Books.get(v), n = nextOf(b); setState(b, 'Read', n ? `Finished! Next is ${n.title}.` : 'Finished!'); cheer(); },
   open: (v) => go(`${route().view}/${encodeURIComponent(v)}`), close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
   add: () => go('add'), cancel: () => { if (editing) { editing = null; draw(); } else go('shelves'); }, edit: () => { editing = route().id; draw(); $('#card').scrollTop = 0; $('#edit input').focus(); },
   undo: () => { const u = undo; undo = null; $('#toast').innerHTML = ''; for (const r of u || []) write(...r); },
   panel: () => { panel = !panel; draw(); if (panel) move($('section.filters'), [{ opacity: 0, transform: 'translateY(-8px)' }, {}]); }, clear: () => { f = blank(); $('#find').remove(); draw(); },
   cab: (v) => { const d = v > cab ? 1 : -1; cab = v; flipped.clear(); draw(); slide(d); }, back: (v) => { const d = v === 'B' ? 1 : -1; back = v === 'B'; flipped.clear(); draw(); slide(d); },
+  fop: (v) => { f.m[v][0] = { min: 'max', max: 'is', is: 'min' }[f.m[v][0]]; draw(); showFirst(); },
+  step: (v) => { stepping = true; history.replaceState(null, '', `#${route().view}/${encodeURIComponent(v)}`); arrive(); }, raise: () => sink(false), lower: () => sink(true),
   flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); draw(); move($(`[data-shelf="${v}"] .books`), [{ transform: 'perspective(900px) rotateX(-75deg)', opacity: 0 }, {}], { duration: 320 }); },
   seriesfind: (v) => { f = { ...blank(), series: v }; sort = 'series'; go('books'); },
   ftag: (v) => { f.tags = toggle(f.tags, v); draw(); }, any: (v) => { f.any = !!v; draw(); }, fstate: (v) => { f.states = toggle(f.states, v); draw(); }, fgenre: (v) => { f.genres = toggle(f.genres, v); draw(); },
@@ -509,11 +546,12 @@ const DO = {
   qr: () => { showQr = !showQr; draw(); }, copylink: async () => { try { await navigator.clipboard.writeText(pairLink()); say('Copied. Send it only to your own device.'); } catch { say('Copying is blocked here. Scan the code instead.'); } },
   saves: () => request({ backups: 1 }, (a) => { saves = a.backups; }), backup: () => request({ backup: 1 }, (a) => { saves = a.backups; say('Backed up.'); }),
   sure: (v) => { sure = v; draw(); $('[data-k=yes]')?.focus(); }, restore,
+  held: (v, e) => { if (!e.detail) DO.restore(v); else say('Keep holding until it fills.'); },
   nolink: () => { offered = null; go('shelves'); },
   linkit: async () => {
-    const btn = $('[data-k=link]'), o = offered; btn.disabled = true; btn.textContent = 'Linking…';
+    const btn = $('[data-k=link]'), o = offered; btn.disabled = true; btn.textContent = 'Linking…'; $('.panel').insertAdjacentHTML('afterend', `<div class="bones" aria-hidden="true">${`<div>${'<i></i>'.repeat(24)}</div>`.repeat(3)}</div>`);
     try { await connect(o.url, o.code); offered = null; go('shelves'); say(`Linked. ${books().length} books are here.`); }
-    catch (x) { $('.error').textContent = x.message; btn.disabled = false; btn.textContent = 'Link this device'; }
+    catch (x) { $('.bones')?.remove(); $('.error').textContent = x.message; btn.disabled = false; btn.textContent = 'Link this device'; }
   },
   reset: () => { queue = []; store.set('queue', []); load(window.SEED); save(); draw(); say('The trial copy is back to the start.'); }
 };
@@ -525,13 +563,37 @@ document.addEventListener('pointermove', (e) => {
   if (!drag || !e.isPrimary || (!drag.on && Math.abs(e.clientX - drag.x) < 5)) return;
   if (!drag.on) { drag.on = true; drag.bar.setPointerCapture(e.pointerId); }
   const [p, n] = scoreAt(drag.bar, e), b = $('b', drag.bar);
-  b.className = 'h'; b.style.width = p + '%'; ($('output', drag.bar) || drag.bar.nextElementSibling).textContent = n;
+  b.className = 'h'; b.style.width = p + '%'; if (drag.bar.dataset.f) $(`[data-k=op-${drag.bar.dataset.f}]`).textContent = SAID[f.m[drag.bar.dataset.f]?.[0] || 'min'](n); else ($('output', drag.bar) || drag.bar.nextElementSibling).textContent = n;
 });
 document.addEventListener('pointerup', (e) => {
-  if (drag?.on && drag.bar.isConnected) { const m = drag.bar.dataset.m, [p, n] = scoreAt(drag.bar, e), b = db.Books.get(drag.bar.dataset.b); dragged = performance.now(); if (n === (m === 'rating' ? b.rating : b['her_' + m])) draw(); else score(b, m, n, p); }
+  if (drag?.on && drag.bar.dataset.f) { const m = drag.bar.dataset.f, n = scoreAt(drag.bar, e)[1]; dragged = performance.now(); if (f.m[m]?.[1] === n) draw(); else want(m, n); }
+  else if (drag?.on && drag.bar.isConnected) { const m = drag.bar.dataset.m, [p, n] = scoreAt(drag.bar, e), b = db.Books.get(drag.bar.dataset.b); dragged = performance.now(); if (n === (m === 'rating' ? b.rating : b['her_' + m])) draw(); else score(b, m, n, p); }
   drag = null;
 });
 document.addEventListener('pointercancel', () => { if (drag?.on) draw(); drag = null; });
+/* The panel sinks to the floor when she scrolls down, opens a book or flicks it away, and grows back from its tab. */
+let lastY = 0, sunk = !!store.get('sunk'), away = false;
+const floor = () => { const on = sunk || away; document.body.classList.toggle('sunk', on); const d = $('.dock'); if (d) d.inert = on; };
+function sink(on) { sunk = on; away = false; store.set('sunk', on); lastY = scrollY; floor(); $(on ? '.tab' : '.dock .main')?.focus({ preventScroll: true }); }
+addEventListener('scroll', () => { if (scrollY < 8) away = !!(route().id && db?.Books.get(route().id)); else if (scrollY > lastY + 24) away = true; else { if (scrollY < lastY) lastY = scrollY; return; } if (scrollY >= 8) lastY = scrollY; floor(); }, { passive: true });
+/* Flicks: down on the panel sinks it, up on its tab raises it, sideways on a card turns to the next book. */
+let flick = null;
+document.addEventListener('pointerdown', (e) => {
+  const on = e.pointerType !== 'mouse' && e.isPrimary && !e.target.closest?.('.bar,input,select') && e.target.closest?.('#card,section.now,.tab');
+  flick = on ? { on, x: e.clientX, y: e.clientY } : null;
+});
+document.addEventListener('pointerup', (e) => {
+  if (!flick) return;
+  const { on, x, y } = flick, dx = e.clientX - x, dy = e.clientY - y; flick = null;
+  if (on.id === 'card') { if (Math.abs(dx) > 70 && Math.abs(dy) < 50) $(`[data-k=step-${dx < 0 ? 'next' : 'prev'}]:not(:disabled)`)?.click(); }
+  else if (Math.abs(dy) > 36 && Math.abs(dy) > Math.abs(dx)) sink(dy > 0);
+});
+document.addEventListener('pointercancel', () => { flick = null; });
+/* Hold to confirm, for the one thing that changes every device at once. A keyboard press counts as it is. */
+let sureT;
+const unhold = () => { clearTimeout(sureT); $('.holdit.on')?.classList.remove('on'); };
+document.addEventListener('pointerdown', (e) => { const b = e.target.closest?.('.holdit'); if (b && !e.button) { b.classList.add('on'); sureT = setTimeout(() => { unhold(); navigator.vibrate?.(20); DO[b.dataset.hold](b.dataset.v); }, 900); } });
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, unhold);
 /* Holding a shelf turns it round. Moving the finger means scrolling, so that cancels it. */
 let hold = null, swallow = false;
 const letGo = () => { if (hold) { clearTimeout(hold.t); hold.el.classList.remove('holding'); hold = null; } };
@@ -547,26 +609,26 @@ document.addEventListener('pointercancel', letGo);
 // the release after a hold must not also open the book under the finger
 document.addEventListener('pointerup', () => { letGo(); if (swallow) setTimeout(() => { swallow = false; }, 60); });
 document.addEventListener('click', (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
-document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.shelf') && e.pointerType !== 'mouse') e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('.shelf,.holdit') && e.pointerType !== 'mouse') e.preventDefault(); });
 document.addEventListener('click', (e) => {
   // tapping the middle of an unset slider moves nothing, so only a click tells us
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
   const bar = e.target.closest('.bar');
-  if (bar) { if (performance.now() - dragged > 80) score(db.Books.get(bar.dataset.b), bar.dataset.m, scoreAt(bar, e)[1]); return; }
+  if (bar) { if (performance.now() - dragged > 80) bar.dataset.f ? want(bar.dataset.f, scoreAt(bar, e)[1]) : score(db.Books.get(bar.dataset.b), bar.dataset.m, scoreAt(bar, e)[1]); return; }
   const b = e.target.closest('[data-do]');
-  if (b) DO[b.dataset.do](b.dataset.v);
+  if (b) DO[b.dataset.do](b.dataset.v, e);
 });
 document.addEventListener('input', (e) => {
-  const { in: k, m } = e.target.dataset, v = e.target.value;
+  const { in: k } = e.target.dataset, v = e.target.value;
+  if (e.target.dataset.k === 'fit') { e.target.classList.remove('unset'); $('.fit p').innerHTML = `<strong>${FITS[Math.round(v) - 1]}</strong>`; }
   if (e.target.dataset.k === 'hue') { store.set('mytheme', { ...own(), h: Number(v) }); wear('Own'); $('[data-k=th-Own] i').style.cssText = css(ownColours(own())); }
   if (!k) return;
-  if (k === 'op') { if (v) f.m[m] = [v, f.m[m]?.[1] ?? 7]; else delete f.m[m]; }
-  else if (k === 'n') f.m[m][1] = Number(v);
-  else if (k === 'sort') sort = v; else f[k] = v;
+  if (k === 'sort') sort = v; else f[k] = v;
   if (k === 'sort') draw(); else { draw(); showFirst(); }
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
+  if (e.target.dataset.k === 'p-move') { const s = e.target.value, l = [...picked]; if (s) { picked = null; changeAll(l.map((id) => ['Books', id, { shelf: s }]), `${count(l.length)} moved to ${shortShelf(s)}.`); } return; }
   if (e.target.dataset.k === 'times') return setTimes(Number(e.target.value));
   // a book in a known series takes that series' genre
   if (e.target.name === 'series' && e.target.form?.id === 'edit') { const s = books().find((b) => b.series === e.target.value.trim()); if (s) { e.target.form.genre.value = s.genre; if (!editing && s.shelf && !e.target.form.shelf.value) e.target.form.shelf.value = s.shelf; if (!e.target.form.author.value) e.target.form.author.value = s.author || ''; } }
@@ -575,11 +637,13 @@ document.addEventListener('keydown', (e) => {
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   const bar = e.target.closest?.('.bar'), sp = e.target.closest?.('.spine');
   if (step && e.target.dataset?.k === 'fit') { e.preventDefault(); return setFit(Math.min(5, Math.max(1, (current().fit ?? 3) + step))); }
-  if (bar && (step || e.key === 'Delete' || e.key === 'Backspace')) {
+  if (bar?.dataset.f && step) { e.preventDefault(); const m = bar.dataset.f; return want(m, Math.min(10, (f.m[m]?.[1] ?? 0) + step)); }
+  if (bar && !bar.dataset.f && (step || e.key === 'Delete' || e.key === 'Backspace')) {
     e.preventDefault(); const b = db.Books.get(bar.dataset.b), m = bar.dataset.m, k = m === 'rating' ? 'rating' : 'her_' + m;
     if (!step) { if (b[k] != null) score(b, m, b[k]); return; }
     const n = Math.min(10, Math.max(0, (val(b, m) ?? 0) + step)); if (n !== b[k]) score(b, m, n);
   } else if (sp && step) { e.preventDefault(); const n = step > 0 ? sp.nextElementSibling : sp.previousElementSibling; if (n) { sp.tabIndex = -1; n.tabIndex = 0; n.focus(); } }
+  else if (e.key === 'Escape' && picked) DO.pickmode();
   else if (e.key === 'Escape' && route().id && !editing) DO.close();
 });
 document.addEventListener('submit', async (e) => {
@@ -604,7 +668,23 @@ document.addEventListener('submit', async (e) => {
     catch (x) { err.textContent = x.message; btn.disabled = false; btn.textContent = 'Connect'; }
   }
 });
-addEventListener('hashchange', () => { takeOffer(); editTags = false; if (editing !== route().id) editing = null; if (route().view !== 'add') draw(); else { $('#main').innerHTML = ''; draw(); $('#edit input')?.focus(); } });
+/** Turns the bookcase to the shelf an opened book stands on. */
+function turnTo(b) {
+  const [c, n, , r] = b.shelf || '';
+  if (!CASES.includes(c)) return;
+  cab = c;
+  if ((back !== flipped.has(c + n)) !== (r === 'B')) flipped.has(c + n) ? flipped.delete(c + n) : flipped.add(c + n);
+  return () => { const el = $(`.spine[data-k="b-${CSS.escape(b.id)}"]`), row = el?.parentElement; if (!row) return; const x = el.offsetLeft - row.offsetLeft; if (x < row.scrollLeft + 20 || x > row.scrollLeft + row.clientWidth - 70) row.scrollLeft = x - row.clientWidth / 2; const y = el.getBoundingClientRect(); const over = y.top < 0 ? y.top - 30 : Math.max(0, y.bottom - innerHeight + 24); if (over) scrollBy({ top: over, behavior: still.matches ? 'auto' : 'smooth' }); };
+}
+function arrive() {
+  takeOffer(); editTags = false; if (editing !== route().id) editing = null;
+  if (route().view !== 'books') picked = null;
+  if (route().view === 'add') { $('#main').innerHTML = ''; draw(); $('#edit input')?.focus(); return; }
+  const b = db && route().view === 'shelves' && db.Books.get(route().id), show = b ? turnTo(b) : null;
+  if (route().id) away = true;
+  draw(); show?.();
+}
+addEventListener('hashchange', arrive);
 addEventListener('online', sync); addEventListener('offline', status);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 addEventListener('storage', (e) => { if (e.key === 'library.data' && db) { queue = store.get('queue') || []; rev = store.get('rev'); load(store.get('data')); draw(); } });
@@ -614,7 +694,8 @@ setInterval(() => { if (!document.hidden && navigator.onLine) sync(); }, 60000);
 const kept = window.SEED || store.get('data');
 if (kept) load(kept);
 takeOffer();
-draw(); sync();
+if (route().id && db) arrive(); else draw();
+sync();
 if (!window.SEED && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 navigator.storage?.persist?.();
 theme(store.get('theme'));
