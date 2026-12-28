@@ -2,7 +2,7 @@
 const METERS = [['funny', 'Funny', 'Does it make you laugh?'], ['adventure', 'Adventure', 'Is there a quest, a journey or a big challenge?'], ['mystery', 'Mystery', 'Is there a secret or a puzzle to work out?'], ['thriller', 'Page-turner', 'Is it hard to stop at the end of a chapter?'], ['magic', 'Magic, myth', 'How much magic, or gods and legends?'], ['characters', 'Characters', 'Do they feel like real people to you?']];
 /* Each genre and the symbol a new series starts with. */
 const GENRES = { 'Fantasy': 'wand', 'Adventure and mystery': 'compass', 'Graphic novel or comic': 'bolt', 'Classic': 'book', 'Myth and epic': 'temple', 'Humour': 'laugh', 'Real life': 'heart', 'Non-fiction': 'bulb', 'Picture book': 'rainbow' };
-const COLOURS = ['#f9c9d9', '#bfe3cd', '#fae0a3', '#cbb8f8', '#fbcfae', '#b9dcf3', '#f7bfb5', '#e0d3fb', '#c6cdfa', '#b5e4df', '#e9dcc6'];
+const COLOURS = ['#f9c9d9', '#bfe3cd', '#fae0a3', '#cfe0a0', '#fbcfae', '#c0e2f5', '#f7b9ae', '#a9c9e8', '#d4c6f7', '#a8dcd5', '#e9dcc6'];
 const TAGS = {
   'What happens': ['Quest', 'Treasure hunt', 'Survival', 'Spies', 'Detectives', 'Puzzles and codes', 'Time travel', 'Battles', 'Heist'],
   'Who is in it': ['Girl hero', 'Found family', 'Brothers and sisters', 'Talking animals', 'Dragons', 'Gods and monsters', 'Great villain'],
@@ -56,17 +56,19 @@ const change = (t, id, fields, words, also) => changeAll([[t, id, fields], ...(a
 function changeAll(rows, words) {
   const old = db[rows[0][0]].get(rows[0][1]);
   const was = rows.map(([t, id, fields]) => [t, id, Object.fromEntries(Object.keys(fields).map((f) => [f, db[t].get(id)?.[f] ?? null]))]);
-  for (const r of rows) write(...r);
+  for (const r of rows) write(...r, true);
+  save(); draw(); syncSoon();
   if (words && old) undos = [...undos, { words, was, set: rows }].slice(-20);
   if (words) say(words, !!old);
 }
-function write(t, id, fields) {
+function write(t, id, fields, quiet) {
   const at = Date.now();
   for (const [f, v] of Object.entries(fields)) {
     const c = { t, id, f, v, at };
     queue = queue.filter((q) => !(q.t === t && q.id === id && q.f === f));
     queue.push(c); put(c);
   }
+  if (quiet) return;
   save(); draw(); syncSoon();
 }
 let toastTimer;
@@ -79,7 +81,7 @@ function say(words, canUndo) {
 
 /* ---------- the sheet ---------- */
 let timer, busy = false, problem = '', stale = false;
-const typing = () => !!document.activeElement?.matches('input:not([type=search])');
+const typing = () => !!document.activeElement?.matches('input:not([type=search]),textarea') || !!$('#addscores textarea')?.value;
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
@@ -104,7 +106,7 @@ let lastSync = store.get('synced'), retry;
 async function sync() {
   if (!link || busy) return;
   busy = true; status();
-  const sent = queue.slice();
+  const sent = queue.slice(0, 1000); // a big batch goes in several trips, so the sheet has time to write each one
   try {
     const a = await ask({ rev, changes: sent, schema: SCHEMA });
     if (a.error) problem = a.error === 'code' ? 'This device is locked out. Link it again from a device that still works.' : 'The sheet had a problem. Your changes are safe here.';
@@ -115,7 +117,7 @@ async function sync() {
       if (a.data) load(a.data);
       clearOldThriller();
       save(); store.set('synced', lastSync = Date.now());
-      if (typing()) stale = true; else draw();
+      if (typing() || grab || drag || gliding) stale = true; else draw(); // never redraw under her hand
     }
   } catch { problem = navigator.onLine ? 'Could not reach the sheet. Trying again soon.' : ''; if (problem) { clearTimeout(retry); retry = setTimeout(sync, 6000); } }
   busy = false;
@@ -154,7 +156,7 @@ function seriesRow(name) {
 }
 const lookOf = (b) => (b.series && seriesRow(b.series)) || b;
 const symbol = (b) => { const s = lookOf(b).symbol; return KINDS[s] ? s : GENRES[b.genre] || 'book'; };
-const paint = (b) => `--g:${COLOURS[lookOf(b).colour ?? [...String(b.series || b.title)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % COLOURS.length, 7)] || COLOURS[0]}`;
+const paint = (b) => `--g:var(--c${lookOf(b).colour ?? [...String(b.series || b.title)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % COLOURS.length, 7)})`;
 const shortShelf = (s) => (s || '').replace('-F', '').replace('-B', 'B');
 const letters = (w) => plain(w).toUpperCase().replace(/[^A-Z0-9 ]/g, '');
 /** PJ for Percy Jackson. A new series gets its first letters; a book on its own uses its library number instead. */
@@ -261,7 +263,7 @@ function draw() {
   for (const [code, x] of scrolls) { const el = $(`.books[data-code="${code}"]`); if (el) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
-  floor(); status();
+  floor(); rails(); status();
 }
 const welcome = () => `<div class="panel stack"><h2>This library is empty</h2><p>Connect it to the Google Sheet and the books appear here. It takes one link, pasted once.</p><p><a href="#dad">Connect the library</a></p></div>`;
 
@@ -291,14 +293,21 @@ const shelfCodes = () => [...new Set([...CASES.flatMap((c) => [1, 2, 3, 4, 5].fl
 
 const wide = matchMedia('(min-width:1600px)');
 wide.addEventListener('change', () => db && draw());
+/** Little drawings for the choices: which cabinet, and which row of it. */
+const PICS = Object.fromEntries(Object.entries({
+  cabA: '<path d="M1 1h12v18H1z"/><path d="M18 2h10v16H18zM18 7.3h10M18 12.6h10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 7h7M3.5 12.6h7" stroke="var(--bg)" stroke-width="1.8"/>',
+  cabB: '<path d="M17 1h12v18H17z"/><path d="M2 2h10v16H2zM2 7.3h10M2 12.6h10" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M19.5 7h7M19.5 12.6h7" stroke="var(--bg)" stroke-width="1.8"/>',
+  backF: '<path d="M6.8 1.8h4v7M12.8 1.8h4v7M18.8 1.8h4v7M6.8 9V1.8M22.8 1.8h4V13" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".55"/><path d="M2 7h4.6v12H2zM7.8 9h4.6v10H7.8zM13.6 7h4.6v12h-4.6zM19.4 8h4.6v11h-4.6z"/>',
+  backB: '<path d="M6 1h4.4v10H6zM11.6 2.4H16V11h-4.4zM17.2 1h4.4v10h-4.4zM22.8 2h4.4v11h-4.4z"/><path d="M2.8 8.8h4v9.4h-4zM8.8 8.8h4v9.4h-4zM14.8 8.8h4v9.4h-4zM20.8 8.8h4v9.4h-4z" fill="var(--bg)" stroke="currentColor" stroke-width="1.6" opacity=".75"/>'
+}).map(([k, d]) => [k, `<svg class="pic" viewBox="0 0 30 20" fill="currentColor" aria-hidden="true">${d}</svg>`]));
 function shelves() {
-  const on = active(), sel = route().id, seg = (k, now, list) => `<div class="group" role="group">${list.map(([v, w]) => `<button type="button" data-k="${k}${v}" data-do="${k}" data-v="${v}" ${press(now === v)}>${w}</button>`).join('')}</div>`;
+  const on = active(), sel = route().id, seg = (k, now, list) => `<div class="group" role="group">${list.map(([v, w]) => `<button type="button" data-k="${k}${v}" data-do="${k}" data-v="${v}" ${press(now === v)}>${PICS[k + v]}${w}</button>`).join('')}</div>`;
   const hits = (c, r) => on ? books().filter((b) => fits(b) && String(b.shelf).startsWith(c) && (!r || b.shelf.endsWith(r))).length : 0;
   const tag = (w, n) => on ? `${w} (${n})` : w, row = back ? 'B' : 'F', show = wide.matches ? CASES : [cab], rows = (r) => show.reduce((n, c) => n + hits(c, r), 0), every = books();
-  const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 12 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
+  const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 11 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
   const tip = store.get('tip') ? '' : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
   return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
-<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case">${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div></div>`; }).join('')}</div></div>`).join('')}</div>
+<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><div class="rail" aria-hidden="true" hidden><i></i><b></b></div></div>`; }).join('')}</div></div>`).join('')}</div>
 <p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span><span><i class="l"></i>Read 3 times or more</span></div></section>`;
 }
 /** The books of a series in order, one of each number. */
@@ -436,9 +445,21 @@ async function restore(name) {
 }
 
 const offer = () => `<div class="panel stack"><h2>Link this device?</h2><p>The library will open here with all its books, and changes will be shared with the other devices.</p><p class="error" role="alert"></p><div class="row"><button type="button" class="main" data-k="link" data-do="linkit">Link this device</button><button type="button" data-do="nolink">Not now</button></div></div>`;
+/** Claude's scores, one book to a line: id|title|six meters|overall|tags. Nothing is changed unless every line is right. */
+function readScores(text) {
+  const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = [];
+  for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [id, title, six, guess, tags = ''] = line.split('|'), b = db.Books.get(id), n = (six || '').split(' ').map(Number), g = Number(guess), t = split(tags);
+    if (!b || b.title !== title || seen.has(id) || n.length !== 6 || !guess || [...n, g].some((x) => !Number.isInteger(x) || x < 0 || x > 10) || t.length > 5 || t.some((x) => !known.has(x))) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
+    seen.add(id); rows.push(['Books', id, { ...Object.fromEntries(METERS.map(([m], i) => [m, n[i]])), guess: g, tags: t.join(';') }]);
+  }
+  if (!rows.length) throw new Error('Paste the scores first.');
+  return rows;
+}
 const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>This is the trial copy. It holds all ${books().length} books, so you can both try the app before it is set up on her devices. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
 <p>${link ? `Connected. ${queue.length ? 'Some changes are still waiting to go.' : 'Everything is saved to the sheet.'}${lastSync ? ` Last synced ${clock(lastSync)}.` : ''}` : 'Paste the web app link from Apps Script. This device then holds the key to the library.'}</p>
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
+${db ? '<h3>Add scores</h3><form id="addscores" class="stack"><label>Paste the scores from Claude. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}</div>`;
 
 /* ---------- actions ---------- */
@@ -505,6 +526,19 @@ function cheer() {
 }
 /* The theme belongs to the device, so the tablet can be Night while the laptop stays Lavender. */
 const THEMES = ['Lavender', 'Mint', 'Peach', 'Sky', 'Night'];
+/* Books, shelf and background are chosen apart. The same name in each list belongs to one ready-made set. */
+const LOOKS = { Library: 'Old library', Bookshop: 'Cosy bookshop', Birch: 'Scandinavian', Enchanted: 'Enchanted', Stars: 'Starry night', Office: 'Office files', Gallery: 'Modern' };
+const PARTS = {
+  books: { '': 'Simple', Library: 'Leather', Bookshop: 'Paperback', Birch: 'Linen', Enchanted: 'Glowing', Stars: 'Lit window', Office: 'Binder', Gallery: 'Modern' },
+  shelf: { '': 'Simple', Library: 'Walnut', Bookshop: 'Pine', Birch: 'Birch', Enchanted: 'Dark violet', Stars: 'Midnight', Office: 'Steel', Gallery: 'Thin line' },
+  bg: { Lavender: 'Lavender', Mint: 'Mint', Peach: 'Peach', Sky: 'Sky', Night: 'Night', Library: 'Ivory', Gallery: 'White', Office: 'Cool grey', Bookshop: 'Cream', Birch: 'Soft white', Enchanted: 'Violet night', Stars: 'Starry sky', Own: 'My own' }
+};
+const SAMPLE = {
+  books: { '': '#f9c9d9', Library: 'linear-gradient(90deg,rgba(0,0,0,.4),rgba(255,255,255,.2) 35%,rgba(0,0,0,.4)),linear-gradient(#d8ab55 0 2px,transparent 0) 0 8px/100% 18px,#5d1f22', Bookshop: 'linear-gradient(90deg,transparent 22%,rgba(255,255,255,.6) 22% 28%,transparent 28% 72%,rgba(255,255,255,.5) 72% 78%,transparent 78%),#ee9d8a', Birch: 'repeating-linear-gradient(0deg,rgba(90,75,55,.16) 0 1px,transparent 1px 3px),#d9c3bb', Enchanted: 'radial-gradient(#6fa8ff,#1b3a86)', Stars: 'radial-gradient(#fff3cd,#ffc95c)', Office: 'linear-gradient(#fff,#fff) 50% 45%/60% 50% no-repeat,#2f5f8f', Gallery: 'linear-gradient(#e08f80 0 6px,#fff 0)' },
+  shelf: { '': '#f3f1ee', Library: 'url(walnut-h.webp)', Bookshop: 'url(pine-h.webp)', Birch: 'url(birch-h.webp)', Enchanted: 'url(ebony-h.webp)', Stars: 'linear-gradient(#22305f 60%,#7b90d8 62%,#28356b)', Office: 'linear-gradient(#dfe5ea 55%,#fff 60%,#8b97a3)', Gallery: 'linear-gradient(#fff 70%,#141414 70% 76%,#fff 76%)' }
+};
+/** A saved choice: a ready-made set by name, or the parts she picked. */
+const chosen = (v) => v && typeof v === 'object' ? v : LOOKS[v] ? { bg: v, books: v, shelf: v, lights: v === 'Bookshop' || v === 'Birch', snow: ['Bookshop', 'Birch', 'Stars'].includes(v) } : { bg: v || 'Lavender', books: '', shelf: '' };
 const own = () => ({ h: 320, dark: false, ...store.get('mytheme') });
 /** Her own colour, made lighter or darker until the words on it can be read. */
 function ownColours({ h, dark }) {
@@ -515,48 +549,114 @@ function ownColours({ h, dark }) {
     : { main: `hsl(${h} 58% ${l}%)`, pale: `hsl(${h} 75% 89%)`, deep: `hsl(${h} 65% 20%)`, light: `hsl(${h} 62% 75%)` };
 }
 const css = (c) => Object.entries(c).map(([k, v]) => `--${k}:${v}`).join(';');
+/** Tiny uneven specks drifting down. */
+let snowing = null;
+function snow(colour) {
+  if (snowing?.colour === colour) return;
+  if (snowing) { cancelAnimationFrame(snowing.id); removeEventListener('resize', snowing.fit); snowing.sky.remove(); snowing = null; }
+  if (!colour || still.matches) return;
+  const sky = document.createElement('canvas'), g = sky.getContext('2d'), me = snowing = { colour, sky }, any = (a, b) => a + Math.random() * (b - a);
+  sky.id = 'snow'; sky.setAttribute('aria-hidden', 'true'); document.body.append(sky);
+  let w, h, flakes = [], last = 0;
+  const flake = (y) => ({ x: any(0, w), y, r: any(1, 2), long: any(1.2, 1.7), fall: any(22, 48), sway: any(3, 9), turn: any(0, 6.3), spin: any(-.5, .5), t: any(0, 9) });
+  me.fit = () => { w = innerWidth; h = innerHeight; const d = Math.min(2, devicePixelRatio || 1); sky.width = w * d; sky.height = h * d; g.scale(d, d); const n = Math.min(110, Math.round(w * h / 7000)); flakes = Array.from({ length: n }, (_, i) => flakes[i] || flake(any(0, h))); };
+  const fall = (now) => {
+    me.id = requestAnimationFrame(fall);
+    const dt = Math.min(.1, (now - last) / 1000);
+    if (dt < .03) return; // thirty times a second is plenty for something this slow
+    last = now; g.clearRect(0, 0, w, h); g.fillStyle = colour;
+    for (const f of flakes) {
+      f.t += dt; f.y += f.fall * dt; f.x += Math.sin(f.t * .8) * f.sway * dt; f.turn += f.spin * dt;
+      if (f.y > h + 5) Object.assign(f, flake(-5));
+      g.globalAlpha = Math.min(1, Math.max(0, f.y / 60)) * .9; g.save(); g.translate(f.x, f.y); g.rotate(f.turn);
+      g.beginPath(); g.ellipse(0, 0, f.r * f.long, f.r, 0, 0, 7); g.ellipse(f.r * .8, f.r * .55, f.r * .8, f.r * .7, .6, 0, 7); g.fill(); g.restore();
+    }
+  };
+  me.fit(); addEventListener('resize', me.fit); me.id = requestAnimationFrame(fall);
+}
 function wear(v) {
-  const root = document.documentElement, mine = v === 'Own';
-  root.dataset.theme = mine ? (own().dark ? 'Night' : THEMES[0]) : THEMES.includes(v) ? v : THEMES[0];
-  root.style.cssText = mine ? css(ownColours(own())) : '';
+  const root = document.documentElement, l = chosen(v), mine = l.bg === 'Own', d = root.dataset;
+  d.theme = mine ? (own().dark ? 'Night' : THEMES[0]) : PARTS.bg[l.bg] ? l.bg : THEMES[0];
+  for (const [k, x] of [['books', PARTS.books[l.books] && l.books], ['case', PARTS.shelf[l.shelf] && l.shelf], ['lights', l.lights], ['snow', l.snow], ['tint', mine]]) if (x) d[k] = x; else delete d[k];
+  root.style.cssText = mine ? css({ ...ownColours(own()), h: own().h + 22 }) : '';
+  snow(l.snow ? ['Night', 'Enchanted', 'Stars'].includes(d.theme) ? '#e4ecff' : '#9dbce0' : '');
   $('meta[name=theme-color]').content = getComputedStyle(root).getPropertyValue('--bg').trim();
+  if (db) rails();
 }
 function theme(v) {
   wear(v);
-  const o = own(), mine = v === 'Own', t = document.documentElement.dataset.theme;
-  $('#themelist').innerHTML = THEMES.map((x) => `<button type="button" data-k="th-${x}" data-do="theme" data-v="${x}" ${press(!mine && x === t)}><i data-theme="${x}"></i>${x}</button>`).join('')
-    + `<button type="button" data-k="th-Own" data-do="theme" data-v="Own" ${press(mine)}><i data-theme="${o.dark ? 'Night' : THEMES[0]}" style="${css(ownColours(o))}"></i>My own</button>`
-    + (mine ? `<label class="hue">Slide to a colour<input type="range" min="0" max="359" data-k="hue" value="${o.h}"></label><div class="group"><button type="button" data-k="own-light" data-do="owndark" data-v="" ${press(!o.dark)}>Light</button><button type="button" data-k="own-dark" data-do="owndark" data-v="1" ${press(o.dark)}>Dark</button></div>` : '');
+  const o = own(), l = chosen(v), same = (a, b) => ['bg', 'books', 'shelf', 'lights', 'snow'].every((k) => (a[k] || '') === (b[k] || ''));
+  const part = (k, x, name, chip) => `<button type="button" data-k="${k}-${x}" data-do="part" data-v="${k}:${x}" ${press((l[k] || '') === x)}>${chip}${name}</button>`;
+  const ground = (x) => x === 'Own' ? `<i data-theme="${o.dark ? 'Night' : THEMES[0]}" style="${css(ownColours(o))}"></i>` : `<i data-theme="${x}"></i>`;
+  const extra = (k, on, name) => `<button type="button" data-k="${k}" data-do="part" data-v="${k}:${on ? '' : '1'}" ${press(on)}>${name}</button>`;
+  $('#themelist').innerHTML = '<h3>Ready-made</h3>' + ['Lavender', ...Object.keys(LOOKS)].map((x) => `<button type="button" data-k="th-${x}" data-do="theme" data-v="${x}" ${press(same(l, chosen(x)))}>${LOOKS[x] || 'Simple'}</button>`).join('')
+    + '<h3>Books</h3>' + Object.entries(PARTS.books).map(([x, n]) => part('books', x, n, `<i style="background:${SAMPLE.books[x]}"></i>`)).join('')
+    + '<h3>Shelf</h3>' + Object.entries(PARTS.shelf).map(([x, n]) => part('shelf', x, n, `<i style="background:${SAMPLE.shelf[x]}"></i>`)).join('')
+    + '<h3>Background</h3>' + Object.entries(PARTS.bg).map(([x, n]) => part('bg', x, n, ground(x))).join('')
+    + (l.bg === 'Own' ? `<label class="hue">Slide to a colour<input type="range" min="0" max="359" data-k="hue" value="${o.h}"></label><div class="group"><button type="button" data-k="own-light" data-do="owndark" data-v="" ${press(!o.dark)}>Light</button><button type="button" data-k="own-dark" data-do="owndark" data-v="1" ${press(o.dark)}>Dark</button></div>` : '')
+    + '<h3>Extras</h3>' + extra('lights', !!l.lights, 'Warm lights') + extra('snow', !!l.snow, 'Snow') + `<button type="button" data-k="sound" data-do="sound" ${press(!quiet())}>Sounds</button>`;
+}
+/** One soft wooden tick for each tooth of the cog, made on the spot. */
+const quiet = () => store.get('quiet') ?? matchMedia('(pointer: coarse)').matches; // a tablet starts silent, for reading in bed
+let speaker = null, touched = 0;
+addEventListener('pointerdown', () => { touched = performance.now(); }, true); addEventListener('wheel', () => { touched = performance.now(); }, { passive: true });
+let ticked = 0;
+function tick() {
+  const now = performance.now();
+  if (quiet() || now - touched > 6000 || now - ticked < 45 || !navigator.userActivation?.hasBeenActive) return;
+  ticked = now;
+  try {
+    speaker ??= new AudioContext(); if (speaker.state === 'suspended') speaker.resume();
+    const t = speaker.currentTime, out = speaker.createGain(), high = .92 + Math.random() * .16; out.connect(speaker.destination);
+    out.gain.setValueAtTime(.0001, t); out.gain.exponentialRampToValueAtTime(.09, t + .002); out.gain.exponentialRampToValueAtTime(.0001, t + .055);
+    for (const [f, type, level] of [[310, 'sine', 1], [820, 'triangle', .35], [1650, 'sine', .12]]) { const o = speaker.createOscillator(), g = speaker.createGain(); o.type = type; o.frequency.setValueAtTime(f * high, t); o.frequency.exponentialRampToValueAtTime(f * high * .7, t + .05); g.gain.value = level; o.connect(g); g.connect(out); o.start(t); o.stop(t + .07); }
+  } catch { /* a device without sound just stays quiet */ }
 }
 /** The new colours spread out from the button that was tapped. */
 function spread(from, apply) {
-  const r = $(from).getBoundingClientRect(), x = r.left + 30, y = r.top + r.height / 2, done = () => { apply(); $(from)?.focus(); };
+  const r = $(from).getBoundingClientRect(), x = r.left + 30, y = r.top + r.height / 2, done = () => { apply(); $(from)?.focus({ preventScroll: true }); };
   if (!document.startViewTransition || still.matches) return done();
   document.startViewTransition(done).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: 'cubic-bezier(.3,.6,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
 }
-/** Turns shelves over like two-sided boards: the old face rolls away while the new one comes round with it. */
-function turnRound(shelves) {
-  const find = (s) => $(`.shelf[data-shelf="${s}"]`);
-  const old = still.matches ? [] : shelves.map((s) => { const el = find(s); return el && [s, el.cloneNode(true), el.querySelector('.books').scrollLeft]; }).filter(Boolean);
+/** Every book turns on its own spine, in a wave that runs out from where the shelf was pressed. */
+function turnRound(shelves, from) {
+  const find = (s) => $(`.shelf[data-shelf="${s}"]`), many = shelves.length > 1;
+  const old = still.matches ? [] : shelves.map((s) => { const el = find(s), b = el?.querySelector('.books'), y = el?.getBoundingClientRect(); return b && y.bottom > 0 && y.top < innerHeight && [s, b.cloneNode(true), b.scrollLeft, getComputedStyle(el).backgroundColor, [...b.children].map((n) => [n.offsetLeft - b.scrollLeft, n.offsetWidth, n.offsetTop, n.offsetHeight]), b.clientWidth]; }).filter(Boolean);
   draw();
-  old.forEach(([s, face, x], i) => {
-    const now = find(s);
-    if (!now) return;
-    const d = now.classList.contains('behind') ? 1 : -1, o = { duration: 640, delay: (i % 5) * 55, easing: 'cubic-bezier(.45,.02,.2,1.04)', fill: 'backwards' };
-    // seen for its own half of the turn only: browsers forget to hide the back of a box that scrolls
-    const at = (deg, back, opacity, offset) => ({ opacity, offset, transform: `perspective(1300px) translateZ(${back}px) rotateX(${deg * d}deg)` });
-    face.inert = true; face.classList.add('face'); face.removeAttribute('data-shelf');
-    face.querySelectorAll('[data-k]').forEach((n) => n.removeAttribute('data-k'));
-    Object.assign(face.style, { top: now.offsetTop + 'px', left: now.offsetLeft + 'px', width: now.offsetWidth + 'px', height: now.offsetHeight + 'px' });
-    now.after(face); face.querySelector('.books').scrollLeft = x;
-    now.classList.add('turning');
-    move(now, [at(180, 0, 0, 0), at(90, -90, 0, .5), at(90, -90, 1, .5), at(0, 0, 1, 1)], o).onfinish = () => now.classList.remove('turning');
-    move(face, [at(0, 0, 1, 0), at(-90, -90, 1, .5), at(-90, -90, 0, .5), at(-180, 0, 0, 1)], { ...o, fill: 'both' }).onfinish = () => face.remove();
+  old.forEach(([s, was, , tone, spots, width], row) => {
+    const now = find(s), books = now?.querySelector('.books');
+    if (!books) return;
+    const box = books.getBoundingClientRect(), start = from == null ? 0 : from - box.left, wait = (x) => Math.min(480, Math.abs(x - start) * .5) + (many ? row % 5 * 70 : 0);
+    const at = (deg, lift, grow, shade) => ({ transform: `perspective(620px) translateY(${lift}px) rotateY(${deg}deg) scale(${grow})`, ...(many ? {} : { filter: `brightness(${shade})` }) });
+    // the row that was there, laid over the new one
+    was.inert = true; was.className = 'books leaving'; was.removeAttribute('data-code');
+    Object.assign(was.style, { left: books.offsetLeft + 'px', top: books.offsetTop + 'px', width: books.offsetWidth + 'px', height: books.offsetHeight + 'px' });
+    [...was.children].forEach((n, i) => {
+      const [x, w, y, h] = spots[i];
+      if (x + w < 0 || x > width) return n.remove();
+      n.removeAttribute('data-k'); n.style.cssText += `;position:absolute;flex:none;margin:0;left:${x}px;top:${y}px;width:${w}px;height:${h}px;max-width:none`;
+      move(n, [at(0, 0, 1, 1), at(-24, -7, 1.03, 1.06), at(-90, -7, 1.03, .45)], { duration: 250, delay: wait(x), easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' });
+    });
+    now.append(was);
+    let last;
+    for (const n of books.children) {
+      const x = n.offsetLeft - books.scrollLeft;
+      if (x + n.offsetWidth < 0 || x > width) continue;
+      // swings a little past, then settles on its feet
+      const a = move(n, [{ ...at(90, -7, 1.03, .45), easing: 'cubic-bezier(.1,.6,.3,1)' }, { ...at(-13, -4, 1.02, 1.08), offset: .52, easing: 'ease-in-out' }, { ...at(5, 0, 1, 1), offset: .78, easing: 'ease-in-out' }, at(0, 0, 1, 1)], { duration: 560, delay: wait(x) + 235, fill: 'backwards' });
+      if (!last || wait(x) >= last[1]) last = [a, wait(x)];
+    }
+    const label = move(now.querySelector('.lab'), [{ transform: 'perspective(300px) rotateX(90deg)', opacity: 0 }, {}], { duration: 420, delay: 160, fill: 'backwards' });
+    move(now, [{ backgroundColor: tone }, {}], { duration: 700 });
+    const clear = () => was.remove();
+    setTimeout(clear, 1000 + (many ? 300 : 0)); (last?.[0] || label).onfinish = clear;
   });
 }
 const DO = {
   theme: (v) => { store.set('theme', v); spread(`[data-k=th-${v}]`, () => theme(v)); },
-  owndark: (v) => { store.set('mytheme', { ...own(), dark: !!v }); spread(`[data-k=own-${v ? 'dark' : 'light'}]`, () => theme('Own')); },
+  part: (v) => { const [k, x] = v.split(':'), l = { ...chosen(store.get('theme')), [k]: x }; store.set('theme', l); spread(`[data-k="${k === 'lights' || k === 'snow' ? k : `${k}-${x}`}"]`, () => { theme(l); if (x === 'Own') $('.hue').scrollIntoView({ block: 'nearest' }); }); },
+  sound: () => { store.set('quiet', !quiet()); theme(store.get('theme')); touched = performance.now(); tick(); $('[data-k=sound]').focus(); },
+  owndark: (v) => { store.set('mytheme', { ...own(), dark: !!v }); spread(`[data-k=own-${v ? 'dark' : 'light'}]`, () => theme(store.get('theme'))); },
   tip: () => { store.set('tip', true); const a = move($('.tip'), [{}, { opacity: 0, transform: 'translateY(-12px)' }], { duration: 180 }); if (a) a.onfinish = draw; else draw(); },
   pickmode: () => { picked = picked ? null : new Set(); draw(); }, pick: (v) => { picked.has(v) ? picked.delete(v) : picked.add(v); draw(); },
   pickall: () => { const l = listed(); picked = new Set(picked.size === l.length ? [] : l.map((b) => b.id)); draw(); },
@@ -575,7 +675,7 @@ const DO = {
   cab: (v) => { const d = v > cab ? 1 : -1; cab = v; flipped.clear(); draw(); slide(d); }, back: (v) => { if (back === (v === 'B') && !flipped.size) return; const l = [...document.querySelectorAll('.shelf')].map((s) => s.dataset.shelf).filter((s) => (back !== flipped.has(s)) !== (v === 'B')); back = v === 'B'; flipped.clear(); turnRound(l); },
   fop: (v) => { f.m[v][0] = { min: 'max', max: 'is', is: 'min' }[f.m[v][0]]; draw(); showFirst(); },
   step: (v) => { stepping = true; history.replaceState(null, '', `#${route().view}/${encodeURIComponent(v)}`); arrive(); }, raise: () => sink(false), lower: () => sink(true),
-  flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); turnRound([v]); },
+  flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); turnRound([v], hold0); hold0 = null; },
   seriesfind: (v) => { f = { ...blank(), series: v }; sort = 'series'; go('books'); },
   ftag: (v) => { f.tags = toggle(f.tags, v); draw(); }, any: (v) => { f.any = !!v; draw(); }, fstate: (v) => { f.states = toggle(f.states, v); draw(); }, fgenre: (v) => { f.genres = toggle(f.genres, v); draw(); },
   use: (v) => { f = { ...blank(), ...searches()[v] }; draw(); showFirst(); },
@@ -627,11 +727,15 @@ function floor() {
 document.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse' || e.buttons) return;
   const d = $('.dock');
-  if (peek) { if (!d || e.clientY < d.getBoundingClientRect().top - 24) { peek = false; floor(); } return; }
-  const low = d && (sunk || away) && e.clientY > innerHeight - 22;
-  if (!low) { clearTimeout(peeking); peeking = 0; } else if (!peeking) peeking = setTimeout(() => { peeking = 0; peek = true; floor(); }, 140);
+  if (peek) { if (!d || e.clientY < d.getBoundingClientRect().top - 30) { peek = false; floor(); } return; }
+  const low = d && (sunk || away) && e.clientY > innerHeight - 70;
+  if (!low) { clearTimeout(peeking); peeking = 0; } else if (!peeking) peeking = setTimeout(() => { peeking = 0; peek = true; floor(); }, 90);
 });
-document.documentElement.addEventListener('mouseleave', () => { clearTimeout(peeking); peeking = 0; if (peek) { peek = false; floor(); } });
+document.documentElement.addEventListener('mouseleave', (e) => {
+  clearTimeout(peeking); peeking = 0;
+  const down = e.clientY >= innerHeight - 4 && $('.dock') && (sunk || away || peek);
+  if (down !== peek) { peek = !!down; floor(); }
+});
 function sink(on) { sunk = on; away = peek = false; store.set('sunk', on); lastY = scrollY; floor(); $(on ? '.tab' : '.dock .main')?.focus({ preventScroll: true }); }
 addEventListener('scroll', () => { if (scrollY < 8) away = !!(route().id && db?.Books.get(route().id)); else if (scrollY > lastY + 24) away = true; else { if (scrollY < lastY) lastY = scrollY; return; } if (scrollY >= 8) lastY = scrollY; floor(); }, { passive: true });
 /* Flicks: down on the panel sinks it, up on its tab raises it, sideways on a card turns to the next book. */
@@ -653,17 +757,57 @@ const unhold = () => { clearTimeout(sureT); $('.holdit.on')?.classList.remove('o
 document.addEventListener('pointerdown', (e) => { const b = e.target.closest?.('.holdit'); if (b && !e.button) { b.classList.add('on'); sureT = setTimeout(() => { unhold(); navigator.vibrate?.(20); DO[b.dataset.hold](b.dataset.v); }, 900); } });
 for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, unhold);
 /* Holding a shelf turns it round. Moving the finger means scrolling, so that cancels it. */
-let hold = null, swallow = false;
+let hold = null, swallow = false, grab = null, hold0 = null, gliding = null;
 const letGo = () => { if (hold) { clearTimeout(hold.t); hold.el.classList.remove('holding'); hold = null; } };
 document.addEventListener('pointerdown', (e) => {
-  letGo(); swallow = false;
+  letGo(); swallow = false; gliding = null;
   const el = e.target.closest?.('.shelf');
   if (!el || !e.isPrimary || e.button) return;
-  if (e.target.matches('.books') && e.offsetY >= e.target.clientHeight) return; // that is the scroll bar
+  const books = el.querySelector('.books'), rail = e.target.closest('.rail');
+  if (rail) { // the bar under the books: take hold anywhere along it
+    const thumb = rail.firstElementChild.getBoundingClientRect();
+    if (e.target.tagName !== 'B' && (e.clientX < thumb.left || e.clientX > thumb.right)) books.scrollLeft += (e.clientX - thumb.left - thumb.width / 2) * books.scrollWidth / rail.clientWidth;
+    grab = { books, x: e.clientX, from: books.scrollLeft, by: books.scrollWidth / rail.clientWidth, on: true };
+    rail.setPointerCapture(e.pointerId); rail.classList.add('held'); e.preventDefault();
+    return;
+  }
+  if (e.pointerType === 'mouse' && books.scrollWidth > books.clientWidth) grab = { books, x: e.clientX, from: books.scrollLeft, by: -1 };
   el.classList.add('holding');
-  hold = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => { swallow = true; letGo(); navigator.vibrate?.(12); DO.flip(el.dataset.shelf); }, 400) };
+  hold = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => { swallow = true; grab = null; hold0 = hold.x; letGo(); navigator.vibrate?.(12); DO.flip(el.dataset.shelf); }, 400) };
 });
 document.addEventListener('pointermove', (e) => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) letGo(); });
+/* A mouse can also take hold of the books and pull the row along. */
+document.addEventListener('pointermove', (e) => {
+  if (!grab) return;
+  const d = e.clientX - grab.x;
+  if (!grab.on) { if (Math.abs(d) < 7) return; grab.on = true; swallow = true; letGo(); document.body.classList.add('pulling'); }
+  grab.books.scrollLeft = grab.from + d * grab.by;
+  const t = performance.now(); grab.speed = grab.at ? .7 * (e.clientX - grab.last) / Math.max(1, t - grab.at) + .3 * (grab.speed || 0) : 0; grab.at = t; grab.last = e.clientX;
+});
+const drop = () => {
+  if (grab || drag) setTimeout(() => { if (stale && !typing() && !grab && !drag) { stale = false; draw(); } }, 900);
+  // let go while moving, and the row glides to a stop
+  if (grab?.on && performance.now() - grab.at < 60 && Math.abs(grab.speed) > .15 && !still.matches) { const { books, by } = grab, id = gliding = {}; let v = grab.speed * by, t = performance.now(), x = books.scrollLeft; const go = (n) => { if (gliding !== id || !books.isConnected) return; const dt = Math.min(40, n - t); t = n; books.scrollLeft = x += v * dt; v *= .9955 ** dt; if (Math.abs(v) > .03) requestAnimationFrame(go); }; requestAnimationFrame(go); }
+  grab = null; document.body.classList.remove('pulling'); $('.rail.held')?.classList.remove('held'); };
+document.addEventListener('pointerup', drop); document.addEventListener('pointercancel', drop);
+/** Books lean back a little while their row is on the move, and stand up when it stops. */
+function lean(books) {
+  const t = performance.now(), v = (books.scrollLeft - (books.x0 ?? books.scrollLeft)) / Math.max(8, t - (books.t0 || 0)); books.x0 = books.scrollLeft; books.t0 = t;
+  if (still.matches) return;
+  books.classList.add('sliding'); books.style.setProperty('--lean', `${Math.max(-4, Math.min(4, v * 2.4)).toFixed(1)}deg`);
+  clearTimeout(books.rest); books.rest = setTimeout(() => { books.style.setProperty('--lean', '0deg'); books.rest = setTimeout(() => books.classList.remove('sliding'), 420); }, 90);
+}
+/** The bar shows how much of the row is in view, and hides when all of it is. Its teeth drive the cog. */
+function rail(books) {
+  const r = books.parentElement.querySelector('.rail'), part = books.clientWidth / books.scrollWidth;
+  if (!r) return;
+  r.hidden = part > .995; r.firstElementChild.style.cssText = `width:${part * 100}%;left:${books.scrollLeft / books.scrollWidth * 100}%`;
+  const teeth = books.scrollLeft * part / 11 / (Math.PI / 4), cog = r.lastElementChild; cog.style.rotate = `${teeth * 45}deg`;
+  if (books.tooth != null && Math.round(teeth) !== books.tooth) tick(); books.tooth = Math.round(teeth);
+}
+const rails = () => document.querySelectorAll('.shelf > .books:not(.leaving)').forEach(rail);
+document.addEventListener('scroll', (e) => { if (e.target.matches?.('.books:not(.leaving)')) { rail(e.target); lean(e.target); } }, true);
+addEventListener('resize', rails); document.fonts?.ready.then(rails);
 document.addEventListener('pointercancel', letGo);
 // the release after a hold must not also open the book under the finger
 document.addEventListener('pointerup', () => { letGo(); if (swallow) setTimeout(() => { swallow = false; }, 60); });
@@ -680,7 +824,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => {
   const { in: k } = e.target.dataset, v = e.target.value;
   if (e.target.dataset.k === 'fit') { e.target.classList.remove('unset'); $('.fit p').innerHTML = `<strong>${FITS[Math.round(v) - 1]}</strong>`; }
-  if (e.target.dataset.k === 'hue') { store.set('mytheme', { ...own(), h: Number(v) }); wear('Own'); $('[data-k=th-Own] i').style.cssText = css(ownColours(own())); }
+  if (e.target.dataset.k === 'hue') { store.set('mytheme', { ...own(), h: Number(v) }); wear(store.get('theme')); $('[data-k=bg-Own] i').style.cssText = css(ownColours(own())); }
   if (!k) return;
   if (k === 'sort') sort = v; else f[k] = v;
   if (k === 'sort') draw(); else { draw(); showFirst(); }
@@ -721,6 +865,7 @@ document.addEventListener('submit', async (e) => {
     if (known && tagsOf(current()).includes(known)) return say(`It already has ${known}.`);
     setTag(current(), known || tag);
   } else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
+  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows, `Scores added for ${count(rows.length)}.`); } catch (x) { t.querySelector('.error').textContent = x.message; } }
   else if (t.id === 'rename') { change('Settings', 'library_name', { value: d.name }, 'Name saved.'); }
   else if (t.id === 'connect') {
     const btn = $('button.main', t), err = $('.error', t); btn.disabled = true; btn.textContent = 'Connecting…'; err.textContent = '';
