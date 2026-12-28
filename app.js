@@ -59,7 +59,7 @@ function changeAll(rows, words) {
   const old = db[rows[0][0]].get(rows[0][1]), before = rows.some(([t, , x]) => t === 'Reads' || t === 'Books' && 'state' in x) && tally();
   const was = rows.map(([t, id, fields]) => [t, id, Object.fromEntries(Object.keys(fields).map((f) => [f, db[t].get(id)?.[f] ?? null]))]);
   for (const r of rows) write(...r, true);
-  if (before) for (const r of badgeRows(before, was)) { rows = [...rows, r]; const b = db.Badges.get(r[1]); was.push([r[0], r[1], { name: b?.name ?? null, kind: b?.kind ?? null, got: b?.got ?? null }]); write(...r, true); }
+  if (before) for (const r of badgeRows(before, was, rows)) { rows = [...rows, r]; const b = db.Badges.get(r[1]); was.push([r[0], r[1], { name: b?.name ?? null, kind: b?.kind ?? null, got: b?.got ?? null, book: b?.book ?? null }]); write(...r, true); }
   save(); draw(); syncSoon();
   if (words && old) undos = [...undos, { words, was, set: rows }].slice(-20);
   if (words) say(words, !!old);
@@ -89,7 +89,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour'], Days: ['read'], Badges: ['name', 'kind', 'got'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Badges: ['name', 'kind', 'got', 'book'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -194,7 +194,7 @@ function spineWords(b, all) {
 }
 
 /* ---------- filters ---------- */
-const blank = () => ({ q: '', m: {}, tags: [], any: false, genres: [], states: [], series: '', shelf: '', kind: '' });
+const blank = () => ({ q: '', m: {}, tags: [], any: false, genres: [], states: [], series: '', shelf: '', kind: '', fresh: '' });
 let f = blank(), sort = 'match', cab = 'A', back = false, panel = false, editTags = false;
 const flipped = new Set(); // shelves turned round on their own, such as A1
 const OPS = { min: ['at least', (a, b) => a >= b], is: ['exactly', (a, b) => a === b], max: ['at most', (a, b) => a <= b] };
@@ -210,6 +210,7 @@ function fits(b, x = f) {
   if (x.states.length && !x.states.includes(state(b)) && !(b.check && x.states.includes('To check'))) return false;
   if (x.series && b.series !== x.series) return false;
   if (x.kind && symbol(b) !== x.kind) return false;
+  if (x.fresh && !untried(x.fresh).has(b.id)) return false;
   if (x.shelf && !String(b.shelf ?? '')[x.shelf[0] === '-' ? 'endsWith' : 'startsWith'](x.shelf)) return false;
   return true;
 }
@@ -546,57 +547,87 @@ ${h.items.length ? `<div class="count stuck"><strong>${n} decided</strong><butto
 }
 /* ---------- badges, ranks and the reading streak: worked out from what she has read, only series badges and days are saved ---------- */
 const RANKS = [[1, 'Page Turner', 'book'], [50, 'Story Seeker', 'compass'], [150, 'Quest Taker', 'scroll'], [300, 'Realm Walker', 'castle'], [500, 'Lore Keeper', 'books'], [550, 'Star Reader', 'star'], [600, 'Legend Weaver', 'feather'], [650, 'Phoenix Scholar', 'phoenix'], [700, 'Grand Archivist', 'key'], [750, 'Dragon of the Library', 'dragon']];
-const LEVELS = [[1, 'Beginner'], [10, 'Explorer'], [25, 'Skilled'], [50, 'Expert'], [75, 'Specialist'], [100, 'Master']];
-const metal = (k) => 'l' + [0, 1, 2, 3, 4, 7, 5][k]; // sapphire comes before the amethyst of the top level
+const LEVELS = [[1, 'Beginner'], [10, 'Explorer'], [25, 'Skilled'], [50, 'Expert'], [75, 'Specialist'], [100, 'Master'], [125, 'Grand Master'], [150, 'Champion'], [175, 'Legend'], [200, 'Hall of Fame']];
+/** Which metal each level wears: bronze, silver, gold, emerald, sapphire, amethyst, ruby, midnight, rose, diamond. */
+const metal = (k) => 'l' + [0, 1, 2, 3, 4, 7, 5, 8, 9, 10, 11][k], worldMetal = (k) => 'l' + [0, 1, 2, 3, 4, 5, 8, 11][k];
 const FIELDS = { 'Graphic novel or comic': 'Comics', 'Myth and epic': 'Mythology', 'Classic': 'Classics', 'Picture book': 'Picture books' };
-/** Worlds she can rise through, each with titles of its own: symbols a book may carry, tags or words that also count, then the five titles. */
-const RUNGS = [1, 5, 15, 30, 50];
+/** Worlds she can rise through, each with titles of its own: symbols a book may carry, tags or words that also count, then the seven titles. */
+const RUNGS = [1, 5, 15, 30, 50, 75, 100];
 const WORLDS = {
-  'Greek gods': [['trident', 'temple'], [], /^$/, ['Mortal', 'Temple Keeper', 'Demigod', 'Oracle', 'Olympian']],
-  'Dragons': [['dragon'], ['Dragons'], /dragon/, ['Egg Finder', 'Hatchling Keeper', 'Dragon Rider', 'Dragon Whisperer', 'Dragon Queen']],
-  'Pirates and the sea': [['ship'], ['At sea', 'Treasure hunt'], /pirate|treasure/, ['Deckhand', 'Sailor', 'First Mate', 'Pirate Captain', 'Pirate Queen']],
-  'Mysteries': [['lens'], ['Detectives', 'Puzzles and codes'], /mystery/, ['Curious Cat', 'Clue Finder', 'Sleuth', 'Detective', 'Mastermind']],
-  'Magic': [['wand', 'gem', 'unicorn', 'sparkles'], ['Magic school'], /^$/, ['Apprentice', 'Spell Caster', 'Enchantress', 'Sorceress', 'Archmage']],
-  'Epics of India': [['bow'], ['Indian stories'], /^$/, ['Listener', 'Storyteller', 'Archer', 'Charioteer', 'Maharani']],
-  'Spies': [['spy'], ['Spies', 'Heist'], /\bspy\b/, ['Recruit', 'Code Breaker', 'Field Agent', 'Double Agent', 'Spymaster']],
-  'Time travel': [['tree'], ['Time travel'], /^$/, ['Day Tripper', 'Time Hopper', 'Time Traveller', 'Century Jumper', 'Keeper of Time'], /Treehouse/],
-  'Ancient worlds': [['amphora', 'sun', 'axe', 'scroll'], ['Real history'], /^$/, ['Digger', 'Map Maker', 'Scribe', 'General', 'Empress']],
-  'Explorers': [['plane', 'compass'], ['Survival'], /^$/, ['Backpacker', 'Scout', 'Trailblazer', 'Navigator', 'World Explorer']],
-  'Fairy tales': [['castle'], [], /^$/, ['Dreamer', 'Forest Guide', 'Castle Keeper', 'Fairy Godmother', 'Queen of Tales']],
-  'Monsters and ghosts': [['ghost'], [], /monster|ghost/, ['Torch Bearer', 'Ghost Spotter', 'Monster Tamer', 'Night Watcher', 'Monster Boss']],
-  'Laugh out loud': [['laugh', 'chocolate'], [], /^$/, ['Giggler', 'Joker', 'Prankster', 'Comedian', 'Queen of Comedy']],
-  'Space': [['rocket'], ['Space and science'], /^$/, ['Stargazer', 'Cadet', 'Pilot', 'Commander', 'Star Captain']],
-  'School stories': [['school'], ['School story', 'Magic school'], /^$/, ['New Girl', 'Form Captain', 'Prefect', 'Head Girl', 'Headmistress']]
+  'Greek gods': [['trident', 'temple'], [], /^$/, ['Mortal', 'Temple Keeper', 'Demigod', 'Oracle', 'Olympian', 'Titan Tamer', 'Queen of Olympus']],
+  'Dragons': [['dragon'], ['Dragons'], /dragon/, ['Egg Finder', 'Hatchling Keeper', 'Dragon Rider', 'Dragon Whisperer', 'Dragon Queen', 'Dragon Empress', 'Dragon Legend']],
+  'Pirates and the sea': [['ship'], ['At sea', 'Treasure hunt'], /pirate|treasure/, ['Deckhand', 'Sailor', 'First Mate', 'Pirate Captain', 'Pirate Queen', 'Admiral of the Fleet', 'Legend of the Seven Seas']],
+  'Mysteries': [['lens'], ['Detectives', 'Puzzles and codes'], /mystery/, ['Curious Cat', 'Clue Finder', 'Sleuth', 'Detective', 'Mastermind', 'Chief Inspector', 'Grand Mastermind']],
+  'Magic': [['wand', 'gem', 'unicorn', 'sparkles'], ['Magic school'], /^$/, ['Apprentice', 'Spell Caster', 'Enchantress', 'Sorceress', 'Archmage', 'Grand Archmage', 'Keeper of All Magic']],
+  'Epics of India': [['bow'], ['Indian stories'], /^$/, ['Listener', 'Storyteller', 'Archer', 'Charioteer', 'Maharani', 'Great Sage', 'Keeper of the Epics']],
+  'Spies': [['spy'], ['Spies', 'Heist'], /\bspy\b/, ['Recruit', 'Code Breaker', 'Field Agent', 'Double Agent', 'Spymaster', 'Head of Secrets', 'Shadow Legend']],
+  'Time travel': [['tree'], ['Time travel'], /^$/, ['Day Tripper', 'Time Hopper', 'Time Traveller', 'Century Jumper', 'Keeper of Time', 'Time Weaver', 'Voyager of Forever'], /Treehouse/],
+  'Ancient worlds': [['amphora', 'sun', 'axe', 'scroll'], ['Real history'], /^$/, ['Digger', 'Map Maker', 'Scribe', 'General', 'Empress', 'Pharaoh', 'Voice of the Ages']],
+  'Explorers': [['plane', 'compass'], ['Survival'], /^$/, ['Backpacker', 'Scout', 'Trailblazer', 'Navigator', 'World Explorer', 'Great Voyager', 'Legend of the Map']],
+  'Fairy tales': [['castle'], [], /^$/, ['Dreamer', 'Forest Guide', 'Castle Keeper', 'Fairy Godmother', 'Queen of Tales', 'Enchanted Empress', 'Ever After Legend']],
+  'Monsters and ghosts': [['ghost'], [], /monster|ghost/, ['Torch Bearer', 'Ghost Spotter', 'Monster Tamer', 'Night Watcher', 'Monster Boss', 'Monster Queen', 'Monster Legend']],
+  'Laugh out loud': [['laugh', 'chocolate'], [], /^$/, ['Giggler', 'Joker', 'Prankster', 'Comedian', 'Queen of Comedy', 'Laughter Legend', 'Grand Master of Giggles']],
+  'Space': [['rocket'], ['Space and science'], /^$/, ['Stargazer', 'Cadet', 'Pilot', 'Commander', 'Star Captain', 'Galaxy Admiral', 'Keeper of the Stars']],
+  'School stories': [['school'], ['School story', 'Magic school'], /^$/, ['New Girl', 'Form Captain', 'Prefect', 'Head Girl', 'Headmistress', 'School Founder', 'School Legend']]
 };
-/** Worlds whose usual symbol is already on another badge wear one of their own. */
-const OWN = { 'Time travel': 'hourglass', 'Pirates and the sea': 'pirate', 'Magic': 'crystal', 'Explorers': 'globe', 'Laugh out loud': 'masks' };
-const face = (w) => OWN[w] || WORLDS[w][0][0];
+/** Every title in a world has a picture of its own. */
+const face = (w, l) => 'g-' + LADDER_PICS[w][Math.max(0, l)];
 const titles = (w) => RUNGS.map((at, i) => [at, WORLDS[w][3][i]]);
 const inWorld = (b, [marks, tags, says, , not]) => !not?.test(b.series) && (marks.includes(symbol(b)) || tagsOf(b).some((t) => tags.includes(t)) || says.test(plain(b.title)));
+/** New doors: she loves to reread, so starting something she has never tried earns its own badges, finished or not. */
+const DOORS = {
+  newbook: ['Fresh pages', 'sparkles', 'new book', [[1, 'First Step'], [5, 'Curious Reader'], [10, 'Page Explorer'], [20, 'Trail Finder'], [35, 'Book Adventurer'], [50, 'Horizon Chaser'], [75, 'Fearless Reader'], [100, 'World Opener']], 'Books you had never read before'],
+  newseries: ['New series', 'key', 'new series', [[1, 'Door Opener'], [3, 'Key Finder'], [6, 'Series Scout'], [10, 'Gate Keeper'], [15, 'Realm Hopper'], [20, 'Door Collector'], [30, 'Keeper of Keys']], 'The first book of a series you had not tried'],
+  newauthor: ['New authors', 'feather', 'new author', [[1, 'Good Listener'], [3, 'Voice Finder'], [6, 'Author Scout'], [10, 'Story Collector'], [15, 'Friend of Authors'], [20, 'Voice Keeper'], [30, 'Patron of Pens']], 'Writers you had not read before'],
+  newpath: ['Paths less travelled', 'compass', 'rare find', [[1, 'Side Stepper'], [3, 'Path Finder'], [6, 'Wild Wanderer'], [10, 'Brave Heart'], [15, 'Pioneer']], 'New books in genres you hardly ever read']
+};
+const RARE = 10; // a genre is hardly ever read until she has read this many
+const doorMetal = (k) => 'l' + [0, 1, 2, 3, 4, 7, 5, 8, 11][k];
 const field = (g) => FIELDS[g] || g;
 /** How far up a ladder n stands, or -1 before its first rung. */
 const step = (n, ladder) => ladder.findLastIndex(([at]) => n >= at);
 const isRead = (b) => state(b) === 'Read' || timesRead(b) > 0;
 /** Everything she has read, each different book once. Books passed on still count. */
 function tally() {
-  const logged = new Set([...db.Reads.values()].filter((r) => r.finished).map((r) => r.book_id)), seen = new Set(), read = [], genres = {}, worlds = {}, series = {};
+  const logged = new Set([...db.Reads.values()].filter((r) => r.finished).map((r) => r.book_id)), seen = new Set(), read = [], genres = {}, worlds = {}, series = {}, begun = new Set(), doors = Object.fromEntries(Object.keys(DOORS).map((k) => [k, 0]));
+  for (const b of db.Badges.values()) if (b.kind in doors) doors[b.kind]++;
   for (const b of db.Books.values()) {
     if (!b.title) continue;
     const done = state(b) === 'Read' || b.before > 0 || logged.has(b.id), key = plain(`${b.title}|${b.author}|${b.series}`);
     if (b.series) { const s = series[b.series] ||= { name: b.series, all: 0, read: 0, b }; s.all++; if (done) s.read++; }
+    if (done || state(b) !== 'Unread') for (const x of ['b:' + b.id, 'b:' + key, 's:' + b.series, 'a:' + writer(b)]) begun.add(x);
     if (!done || seen.has(key)) continue;
     seen.add(key); read.push(b);
     // Rick Riordan's novels are filed as fantasy, and are all about the gods
     for (const g of new Set([b.genre, ...(/Riordan/.test(b.author) ? ['Myth and epic'] : [])])) if (GENRES[g]) genres[g] = (genres[g] || 0) + 1;
     for (const w in WORLDS) if (inWorld(b, WORLDS[w])) worlds[w] = (worlds[w] || 0) + 1;
   }
-  return { n: read.length, read, genres, worlds, series, done: Object.values(series).filter((s) => s.all > 1 && s.read === s.all).map((s) => s.name) };
+  return { n: read.length, read, genres, worlds, series, begun, doors, done: Object.values(series).filter((s) => s.all > 1 && s.read === s.all).map((s) => s.name) };
+}
+/** The doors opened by starting this book, given how things stood before. */
+function doorRows(b, before) {
+  const has = (x) => before.begun.has(x), who = writer(b), won = (id) => db.Badges.get(id)?.kind;
+  if (!b?.title || has('b:' + b.id) || has('b:' + plain(`${b.title}|${b.author}|${b.series}`))) return [];
+  return [['newbook', b.id, b.title], b.series && !has('s:' + b.series) && ['newseries', b.series, b.series], who && !has('a:' + who) && ['newauthor', who, who], GENRES[b.genre] && (before.genres[b.genre] || 0) < RARE && ['newpath', b.id, field(b.genre)]]
+    .filter((x) => x && !won(`${x[0]}:${x[1]}`)).map(([kind, id, name]) => ['Badges', `${kind}:${id}`, { name, kind, got: today(), book: b.id }]);
+}
+/** The books that would open a door of this sort: for a series only its first book. Kept for a moment, since a page asks for every book. */
+let asked = {};
+function untried(kind) {
+  if (asked.kind === kind && performance.now() - asked.at < 300) return asked.ids;
+  const t = tally(), l = books().filter((b) => state(b) === 'Unread' && doorRows(b, t).some(([, , x]) => x.kind === kind)), firsts = {};
+  for (const b of l) if (!firsts[b.series] || (b.num ?? 1e9) < (firsts[b.series].num ?? 1e9)) firsts[b.series] = b;
+  asked = { kind, at: performance.now(), ids: new Set((kind === 'newseries' ? Object.values(firsts) : l).map((b) => b.id)) };
+  return asked.ids;
 }
 const badgeId = (name) => 's:' + name, held = (name) => db.Badges.get(badgeId(name))?.kind;
 /** The series badges a change wins, or takes back when a book turns out not to be read after all. */
-function badgeRows(before, was) {
+function badgeRows(before, was, rows) {
   const now = tally(), slip = was.some(([t, , x]) => t === 'Books' && x.state === 'Read');
-  return [...now.done.filter((s) => !held(s)).map((s) => ['Badges', badgeId(s), { name: s, kind: 'earned', got: today() }]),
+  const started = rows.filter(([t, , x]) => t === 'Books' && x.state === 'Reading').flatMap(([, id]) => doorRows(db.Books.get(id), before));
+  // put back to Unread means it was never really started; Stopped keeps its badges
+  const never = rows.filter(([t, , x]) => t === 'Books' && x.state === 'Unread').flatMap(([, id]) => [...db.Badges.values()].filter((b) => b.book === id && b.kind)).map((b) => ['Badges', b.id, { kind: null }]);
+  return [...started, ...never, ...now.done.filter((s) => !held(s)).map((s) => ['Badges', badgeId(s), { name: s, kind: 'earned', got: today() }]),
     ...(slip ? before.done.filter((s) => held(s) && !now.done.includes(s)).map((s) => ['Badges', badgeId(s), { kind: null }]) : [])];
 }
 /** Once for the whole library: the Founder's badge, and one for every series finished before badges began. */
@@ -636,7 +667,9 @@ function markDay(d) {
 
 const tint = (b) => COLOURS[lookOf(b).colour ?? [...String(b.series || b.title)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % COLOURS.length, 7)];
 const seal = (kind, sym, g) => `<span class="seal ${kind}"${g ? ` style="--g:${g}"` : ''} aria-hidden="true"><i></i>${icon(sym)}</span>`;
-const stamp = (b) => `<span class="stamp" style="--g:${tint(b)}" aria-hidden="true">${icon(symbol(b))}<b>${esc(b.num ?? '')}</b></span>`;
+/** A series may have a symbol of its own on its badge and stamps. The spines keep the one that tells the kind of story. */
+const crest = (b) => { const own = b.series && seriesRow(b.series)?.badge; return PICS2.has(own) ? 'g-' + own : symbol(b); };
+const stamp = (b) => `<span class="stamp" style="--g:${tint(b)}" aria-hidden="true">${icon(crest(b))}<b>${esc(b.num ?? '')}</b></span>`;
 const fill = (from, to, of) => `<div class="fill"><i style="width:${Math.min(100, to / of * 100)}%" data-from="${Math.min(100, from / of * 100)}"></i></div>`;
 const more = (n) => count(n).replace(' ', ' more ');
 /** The next rung of a ladder, for a meter: where she is and what it takes. */
@@ -645,24 +678,27 @@ const goal = (n, ladder) => ladder[step(n, ladder) + 1];
 let everyStamp = false;
 function trophies() {
   if (!db) return '';
-  const t = tally(), r = step(t.n, RANKS), up = goal(t.n, RANKS), days = readDays(), own = [...db.Badges.values()].filter((b) => b.kind && b.id !== 'founder').sort((a, b) => (b.got || '').localeCompare(a.got || '') || a.name.localeCompare(b.name)), f0 = db.Badges.get('founder');
+  const t = tally(), r = step(t.n, RANKS), up = goal(t.n, RANKS), days = readDays(), own = [...db.Badges.values()].filter((b) => b.kind && b.id.startsWith('s:')).sort((a, b) => (b.got || '').localeCompare(a.got || '') || a.name.localeCompare(b.name)), f0 = db.Badges.get('founder');
   const todo = Object.values(t.series).filter((s) => !held(s.name) && s.all > 1).sort((a, b) => b.read / b.all - a.read / a.all || a.all - b.all), week = [6, 5, 4, 3, 2, 1, 0].map(dayBack), n = streak(days);
   const fields = Object.keys(GENRES).map((g) => [g, t.genres[g] || 0]).sort((a, b) => b[1] - a[1]);
   const worlds = Object.keys(WORLDS).map((w) => [w, t.worlds[w] || 0]).sort((a, b) => b[1] - a[1]);
   // the closest prizes of each sort, so there is always something within reach
-  const near = [...worlds.map(([w, x]) => [goal(x, titles(w)), x, w]).filter(([z, x]) => z && x).map(([z, x, w]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`gem6 l${step(z[0], titles(w)) + 1}`, face(w)), name: z[1], go: `data-do="goalworld" data-v="${WORLDS[w][0][0]}"` })).sort((a, b) => a.left - b.left).slice(0, 2),
+  const doors = Object.entries(DOORS).map(([k, d]) => [k, d, t.doors[k]]), waiting = untried('newseries').size;
+  const door = doors.map(([k, d, x]) => ({ z: goal(x, d[3]), x, d, k })).filter((o) => o.z).sort((a, b) => (a.z[0] - a.x) - (b.z[0] - b.x) || (b.k === 'newseries') - (a.k === 'newseries'))[0];
+  const near = [...(door ? [{ left: -1, now: door.x, of: door.z[0], art: seal(`arch ${doorMetal(step(door.z[0], door.d[3]) + 1)}`, door.d[1]), name: door.z[1], go: `data-do="fresh" data-v="${door.k}"`, say: `Start ${door.z[0] - door.x} ${door.d[2]}${door.z[0] - door.x > 1 && !/series$/.test(door.d[2]) ? 's' : ''}` }] : []), ...worlds.map(([w, x]) => [goal(x, titles(w)), x, w]).filter(([z, x]) => z && x).map(([z, x, w]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`gem6 ${worldMetal(step(z[0], titles(w)) + 1)}`, face(w, step(z[0], titles(w)))), name: z[1], go: `data-do="goalworld" data-v="${WORLDS[w][0][0]}"` })).sort((a, b) => a.left - b.left).slice(0, 1),
     ...fields.map(([g, x]) => [goal(x, LEVELS), x, g]).filter(([z, x]) => z && x).map(([z, x, g]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`shield ${metal(step(z[0], LEVELS) + 1)}`, GENRES[g]), name: `${z[1]} in ${field(g)}`, go: `data-do="goalgenre" data-v="${esc(g)}"` })).sort((a, b) => a.left - b.left).slice(0, 1),
-    ...todo.map((s) => ({ left: s.all - s.read, now: s.read, of: s.all, art: seal('coin earned', symbol(s.b), tint(s.b)), name: s.name, go: `data-do="seriesfind" data-v="${esc(s.name)}"` })).sort((a, b) => a.left - b.left).slice(0, 1)].sort((a, b) => a.left - b.left);
+    ...todo.map((s) => ({ left: s.all - s.read, now: s.read, of: s.all, art: seal('coin earned', crest(s.b), tint(s.b)), name: s.name, go: `data-do="seriesfind" data-v="${esc(s.name)}"` })).sort((a, b) => a.left - b.left).slice(0, 1)].sort((a, b) => a.left - b.left);
   const stamps = [...t.read].map((b) => [b, finishes(b)[0]?.finished || '']).sort((a, b) => b[1].localeCompare(a[1]) || String(a[0].series || a[0].title).localeCompare(String(b[0].series || b[0].title)) || a[0].num - b[0].num).map(([b]) => b);
   return `<section class="trophies" aria-label="Trophies"><div class="podium"><div class="rankbox">${seal('crest', RANKS[Math.max(0, r)][2])}<div><h2>${r < 0 ? 'Your story starts here' : RANKS[r][1]}</h2><p>${count(t.n)} read</p>${up ? `${fill(t.n, t.n, up[0])}<p class="soft">${more(up[0] - t.n)} to ${up[1]}</p>` : '<p class="soft">The highest rank there is.</p>'}</div>
 <ol class="ladder">${RANKS.map(([at, w, k], i) => `<li class="${i > r ? 'locked' : i === r ? 'here' : ''}">${seal('crest', k)}<span>${w}<small>${at === 1 ? 'first book' : `${at} books`}</small></span></li>`).join('')}</ol></div>
 <div class="streakbox${n ? '' : ' cold'}"><h2>${icon('flame')}${n} ${n === 1 ? 'day' : 'days'}</h2><p class="soft">${n ? 'Your reading streak' : 'Read a little today to start a streak'}</p><button type="button" class="main" data-k="today" data-do="day" data-v="${today()}" ${press(days.has(today()))}>${icon(days.has(today()) ? 'check' : 'flame')}${days.has(today()) ? 'Read today' : 'I read today'}</button>
 <div class="week" role="group" aria-label="The last seven days">${week.map((d) => `<button type="button" data-k="day-${d}" data-do="day" data-v="${d}" ${press(days.has(d))} aria-label="${niceDate(d)}, ${days.has(d) ? 'read' : 'not marked'}"><span>${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2)}</span>${icon('flame')}</button>`).join('')}</div><p class="soft small">Forgot to tap? Tap the day you read. One missed day a week never breaks a streak.</p></div></div>
-${near.length ? `<h2>Within reach</h2><div class="near">${near.map((x) => `<button type="button" ${x.go} data-k="near-${esc(x.name)}">${x.art}<span><strong>${esc(x.name)}</strong>${fill(x.now, x.now, x.of)}<small>${more(x.left)}</small></span></button>`).join('')}</div>` : ''}
-<h2>Worlds</h2><p class="soft">Every world has its own titles to rise through.</p><ul class="shields worlds">${worlds.map(([w, x]) => { const l = step(x, titles(w)), z = goal(x, titles(w)); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`gem6 l${l + 1}`, face(w))}<div><strong>${l < 0 ? 'Not started' : titles(w)[l][1]}</strong><p>${w}</p><div class="pips" aria-hidden="true">${RUNGS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read, the top title`}</small></div></li>`; }).join('')}</ul>
+${near.length ? `<h2>Within reach</h2><div class="near">${near.map((x) => `<button type="button" ${x.go} data-k="near-${esc(x.name)}">${x.art}<span><strong>${esc(x.name)}</strong>${fill(x.now, x.now, x.of)}<small>${x.say || more(x.left)}</small></span></button>`).join('')}</div>` : ''}
+<h2>New doors</h2><p class="soft">For starting something you have never tried. Not for you after all? Stop whenever you like, the badge stays.${waiting ? ` <button type="button" class="plain" data-k="fresh" data-do="fresh" data-v="newseries">See the ${waiting} series you haven't started</button>` : ''}</p><ul class="shields doors">${doors.map(([k, d, x]) => { const l = step(x, d[3]), z = goal(x, d[3]); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`arch ${doorMetal(l + 1)}`, d[1])}<div><strong>${l < 0 ? d[0] : d[3][l][1]}</strong><p>${l < 0 ? d[4] : d[0]}</p><div class="pips" aria-hidden="true">${d[3].map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${x} so far, the top title`}</small></div></li>`; }).join('')}</ul>
+<h2>Worlds</h2><p class="soft">Every world has its own titles to rise through.</p><ul class="shields worlds">${worlds.map(([w, x]) => { const l = step(x, titles(w)), z = goal(x, titles(w)); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))}<div><strong>${l < 0 ? 'Not started' : titles(w)[l][1]}</strong><p>${w}</p><div class="pips" aria-hidden="true">${RUNGS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read, the top title`}</small></div></li>`; }).join('')}</ul>
 <h2>Genre badges</h2><ul class="shields">${fields.map(([g, x]) => { const l = step(x, LEVELS), z = goal(x, LEVELS); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`shield ${metal(l + 1)}`, GENRES[g])}<div><strong>${field(g)}</strong><p>${l < 0 ? 'Not started' : LEVELS[l][1]}</p><div class="pips" aria-hidden="true">${LEVELS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read`}</small></div></li>`; }).join('')}</ul>
-<h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li>${seal(`coin ${b.kind}`, symbol(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
-${todo.length ? `<details><summary>${todo.length} still to win</summary><ul class="coins">${todo.map((s) => `<li class="locked">${seal('coin', symbol(s.b), tint(s.b))}<strong>${esc(s.name)}</strong><small>${s.read} of ${s.all} read</small></li>`).join('')}</ul></details>` : ''}
+<h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li>${seal(`coin ${b.kind}`, crest(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
+${todo.length ? `<details><summary>${todo.length} still to win</summary><ul class="coins">${todo.map((s) => `<li class="locked">${seal('coin', crest(s.b), tint(s.b))}<strong>${esc(s.name)}</strong><small>${s.read} of ${s.all} read</small></li>`).join('')}</ul></details>` : ''}
 <h2>Book stamps <small>${t.n} collected</small></h2><p class="soft">One for every book you finish.</p><div class="album">${stamps.slice(0, everyStamp ? 1e4 : 36).map((b) => `<button type="button" data-k="st-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)}">${stamp(b)}</button>`).join('')}</div>${stamps.length > 36 ? `<p><button type="button" data-k="allstamps" data-do="allstamps">${everyStamp ? 'Show fewer' : `Show all ${stamps.length}`}</button></p>` : ''}</section>`;
 }
 /** The prize-giving. The first prize gets the stage, the rest stand beside it. */
@@ -680,14 +716,17 @@ function celebrate(before, rows) {
   const now = tally(), done = rows.find(([t, , x]) => t === 'Reads' && x.finished), b = done && db.Books.get(done[2].book_id), prizes = [], lines = [];
   const rank = step(now.n, RANKS), up = goal(now.n, RANKS);
   if (rank > step(before.n, RANKS)) { prizes.push(seal('crest', RANKS[rank][2])); lines.push(`New rank: ${RANKS[rank][1]}`); }
-  for (const [t, , x] of rows) if (t === 'Badges' && x.kind) { const s = now.series[x.name].b; prizes.push(seal('coin earned', symbol(s), tint(s))); lines.push(`You finished all of ${x.name}`); }
+  const news = rows.filter(([t, , x]) => t === 'Badges' && x.kind in DOORS).map(([, , x]) => x), first = news[0] && db.Books.get(news[0].book);
+  for (const x of news) if (x.kind === 'newseries' || x.kind === 'newauthor' || x.kind === 'newpath') { prizes.push(seal('arch l3', x.kind === 'newseries' ? crest(first) : DOORS[x.kind][1], tint(first))); lines.push(x.kind === 'newseries' ? `A new door opens: ${x.name}` : x.kind === 'newauthor' ? `First time reading ${x.name}` : `A path less travelled: ${x.name}`); }
+  for (const k in DOORS) { const l = step(now.doors[k], DOORS[k][3]); if (l > step(before.doors[k], DOORS[k][3])) { prizes.push(seal(`arch ${doorMetal(l + 1)}`, DOORS[k][1])); lines.push(`${DOORS[k][0]}: you are now ${DOORS[k][3][l][1]}`); } }
+  for (const [t, , x] of rows) if (t === 'Badges' && x.kind === 'earned') { const s = now.series[x.name].b; prizes.push(seal('coin earned', crest(s), tint(s))); lines.push(`You finished all of ${x.name}`); }
   for (const g in now.genres) { const l = step(now.genres[g], LEVELS); if (l > step(before.genres[g] || 0, LEVELS)) { prizes.push(seal(`shield ${metal(l + 1)}`, GENRES[g])); lines.push(`${LEVELS[l][1]} in ${field(g)}`); } }
-  for (const w in now.worlds) { const l = step(now.worlds[w], RUNGS.map((x) => [x])); if (l > step(before.worlds[w] || 0, RUNGS.map((x) => [x]))) { prizes.push(seal(`gem6 l${l + 1}`, face(w))); lines.push(`${w}: you are now ${WORLDS[w][3][l]}`); } }
+  for (const w in now.worlds) { const l = step(now.worlds[w], RUNGS.map((x) => [x])); if (l > step(before.worlds[w] || 0, RUNGS.map((x) => [x]))) { prizes.push(seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))); lines.push(`${w}: you are now ${WORLDS[w][3][l]}`); } }
   if (!b && !prizes.length) return; // ticking off an old book is not an event
   if (b) prizes.push(stamp(b));
   const s = b?.series && now.series[b.series], after = b && nextOf(b), n = after && !isRead(after) ? after : null;
-  party(lines.shift() || 'Another one finished!', prizes, `${lines.slice(0, 4).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
-${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}`, true);
+  party(lines.shift() || 'Another one finished!', prizes, `${lines.slice(0, 5).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
+${!b && first ? `<p class="soft">See how you like ${esc(first.title)}. The badge is yours either way.</p>` : ''}${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up && b ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}`, true);
 }
 function foundersParty() {
   const t = tally(), r = step(t.n, RANKS), won = [...db.Badges.values()].filter((b) => b.kind === 'legacy').length;
@@ -748,11 +787,13 @@ const offer = () => `<div class="panel stack"><h2>Link this device?</h2><p>The l
 function readScores(text) {
   const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = [];
   for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [sid, name, pic] = line.split('|'), row = db.Series.get(sid);
+    if (row?.name === name && PICS2.has(pic)) { rows.push(['Series', sid, { badge: pic }]); continue; }
     const [id, title, six, guess, tags = ''] = line.split('|'), b = db.Books.get(id), n = (six || '').split(' ').map(Number), g = Number(guess), t = split(tags);
     if (!b || b.title !== title || seen.has(id) || n.length !== 6 || !guess || [...n, g].some((x) => !Number.isInteger(x) || x < 0 || x > 10) || t.length > 5 || t.some((x) => !known.has(x))) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
     seen.add(id); rows.push(['Books', id, { ...Object.fromEntries(METERS.map(([m], i) => [m, n[i]])), guess: g, tags: t.join(';') }]);
   }
-  if (!rows.length) throw new Error('Paste the scores first.');
+  if (!rows.length) throw new Error('Paste the lines from Claude first.');
   return rows;
 }
 const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>This is the trial copy. It holds all ${books().length} books, so you can both try the app before it is set up on her devices. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
@@ -760,8 +801,8 @@ const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack">
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
 ${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => picture(b.cover)).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
 ${db ? `<h3>Book details</h3><p>Pages, year, ISBN, a short description and other readers' ratings, from Apple Books and Open Library. ${books().filter((b) => b.looked).length} of ${books().length} books looked up. It takes about 20 minutes. Keep this page open, and stop whenever you like.</p>${dig ? `<p role="status">${dig.on ? `Looking up ${dig.n + 1} of ${dig.of}…` : esc(dig.note) || `Done. Something was found for ${count(dig.got)}.`}</p>` : ''}<p><button type="button" data-k="collect" data-do="collect">${dig?.on ? 'Stop' : 'Collect the details'}</button></p>` : ''}
-${db ? '<h3>Add scores</h3><form id="addscores" class="stack"><label>Paste the scores from Claude. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
-${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}</div>`;
+${db ? '<h3>Add from Claude</h3><form id="addscores" class="stack"><label>Paste what Claude prepared: scores or symbols. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
+${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}<p class="soft" style="margin-top:26px;font-size:15px">Pictures: <a href="https://game-icons.net" target="_blank" rel="noopener">Game Icons</a> by Lorc, Delapouite and others (CC BY 3.0), Fluent Emoji by Microsoft and Phosphor Icons (MIT).</p></div>`;
 
 /* ---------- actions ---------- */
 const go = (h) => { if (location.hash === '#' + h) draw(); else location.hash = h; };
@@ -974,6 +1015,7 @@ const DO = {
   fop: (v) => { f.m[v][0] = { min: 'max', max: 'is', is: 'min' }[f.m[v][0]]; draw(); showFirst(); },
   step: (v) => { stepping = true; history.replaceState(null, '', `#${route().view}/${encodeURIComponent(v)}`); arrive(); }, raise: () => sink(false), lower: () => sink(true),
   flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); turnRound([v], hold0); hold0 = null; },
+  fresh: (v) => { f = { ...blank(), fresh: v }; sort = 'rating'; go('books'); },
   goalworld: (v) => { f = { ...blank(), kind: v, states: ['Unread'] }; go('books'); },
   goalgenre: (v) => { f = { ...blank(), genres: [v], states: ['Unread'] }; go('books'); },
   seriesfind: (v) => { f = { ...blank(), series: v }; sort = 'series'; go('books'); },
@@ -1171,7 +1213,7 @@ document.addEventListener('submit', async (e) => {
     if (known && tagsOf(current()).includes(known)) return say(`It already has ${known}.`);
     setTag(current(), known || tag);
   } else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
-  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows, `Scores added for ${count(rows.length)}.`); } catch (x) { t.querySelector('.error').textContent = x.message; } }
+  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows, `Added for ${rows[0][0] === 'Series' ? `${rows.length} series` : count(rows.length)}.`); } catch (x) { t.querySelector('.error').textContent = x.message; } }
   else if (t.id === 'rename') { change('Settings', 'library_name', { value: d.name }, 'Name saved.'); }
   else if (t.id === 'connect') {
     const btn = $('button.main', t), err = $('.error', t); btn.disabled = true; btn.textContent = 'Connecting…'; err.textContent = '';
