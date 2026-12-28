@@ -1,5 +1,5 @@
 'use strict';
-const METERS = [['funny', 'Funny', 'Does it make you laugh?'], ['adventure', 'Adventure', 'Is there a quest, a journey or a big challenge?'], ['mystery', 'Mystery', 'Is there a secret or a puzzle to work out?'], ['thriller', 'Thriller', 'Is it hard to stop at the end of a chapter?'], ['magic', 'Magic, myth', 'How much magic, or gods and legends?'], ['characters', 'Characters', 'Do they feel like real people to you?']];
+const METERS = [['funny', 'Funny', 'Does it make you laugh?'], ['adventure', 'Adventure', 'Is there a quest, a journey or a big challenge?'], ['mystery', 'Mystery', 'Is there a secret or a puzzle to work out?'], ['thriller', 'Page-turner', 'Is it hard to stop at the end of a chapter?'], ['magic', 'Magic, myth', 'How much magic, or gods and legends?'], ['characters', 'Characters', 'Do they feel like real people to you?']];
 /* Each genre and the symbol a new series starts with. */
 const GENRES = { 'Fantasy': 'wand', 'Adventure and mystery': 'compass', 'Graphic novel or comic': 'bolt', 'Classic': 'book', 'Myth and epic': 'temple', 'Humour': 'laugh', 'Real life': 'heart', 'Non-fiction': 'bulb', 'Picture book': 'rainbow' };
 const COLOURS = ['#f9c9d9', '#bfe3cd', '#fae0a3', '#cbb8f8', '#fbcfae', '#b9dcf3', '#f7bfb5', '#e0d3fb', '#c6cdfa', '#b5e4df', '#e9dcc6'];
@@ -50,15 +50,15 @@ function save() {
 }
 
 /* ---------- changes and undo ---------- */
-let undo = null;
+let undos = []; // the last 20 actions, newest at the end, for as long as the app stays open
 /** Every row given changes together, so one Undo puts all of them back. */
 const change = (t, id, fields, words, also) => changeAll([[t, id, fields], ...(also ? [also] : [])], words);
 function changeAll(rows, words) {
   const old = db[rows[0][0]].get(rows[0][1]);
   const was = rows.map(([t, id, fields]) => [t, id, Object.fromEntries(Object.keys(fields).map((f) => [f, db[t].get(id)?.[f] ?? null]))]);
   for (const r of rows) write(...r);
-  undo = words && old ? was : null;
-  if (words) say(words, !!undo);
+  if (words && old) undos = [...undos, { words, was, set: rows }].slice(-20);
+  if (words) say(words, !!old);
 }
 function write(t, id, fields) {
   const at = Date.now();
@@ -72,7 +72,8 @@ function write(t, id, fields) {
 let toastTimer;
 function say(words, canUndo) {
   clearTimeout(toastTimer);
-  $('#toast').innerHTML = `<span>${esc(words)}</span>${canUndo ? '<button type="button" data-do="undo">Undo</button>' : ''}`;
+  $('#toast').innerHTML = `<span>${esc(words)}</span>${canUndo ? `<button type="button" data-do="undo">${words.startsWith('Undone') ? 'Undo one more' : 'Undo'}</button>` : ''}`;
+  const last = undos.at(-1), b = $('#undobtn'); b.hidden = !last; b.title = last ? `Undo: ${last.words}` : ''; b.setAttribute('aria-label', b.title || 'Undo');
   toastTimer = setTimeout(() => { $('#toast').innerHTML = ''; }, 7000);
 }
 
@@ -89,6 +90,16 @@ async function ask(body, to = link) {
   if (!r.ok) throw new Error('The sheet answered ' + r.status);
   return r.json();
 }
+/** 'Thriller' was read as crime stories, so scores given before the meter became 'Page-turner' go, once.
+    Dated then, they lose to any newer score, whichever device sends them. */
+const RENAMED = 1798453806151;
+function clearOldThriller() {
+  if (store.get('renamed')) return;
+  const old = [...db.Books.values()].filter((b) => b.her_thriller != null && b.her_thriller !== '' && !queue.some((q) => q.id === b.id && q.f === 'her_thriller'));
+  queue.push(...old.map((b) => ({ t: 'Books', id: b.id, f: 'her_thriller', v: null, at: RENAMED })));
+  if (old.length) rev = null; // the sheet decides, then sends back what stands
+  store.set('renamed', true);
+}
 let lastSync = store.get('synced'), retry;
 async function sync() {
   if (!link || busy) return;
@@ -102,6 +113,7 @@ async function sync() {
       queue = queue.filter((q) => !sent.includes(q));
       rev = a.rev;
       if (a.data) load(a.data);
+      clearOldThriller();
       save(); store.set('synced', lastSync = Date.now());
       if (typing()) stale = true; else draw();
     }
@@ -196,6 +208,7 @@ function fits(b, x = f) {
   return true;
 }
 const active = () => JSON.stringify(f) !== JSON.stringify(blank());
+const LIKED = 'All in all, how much did you like it?';
 const label = (m) => m === 'rating' ? 'Overall' : METERS.find((x) => x[0] === m)[1];
 /** When nothing fits, the smallest single change that brings books back. */
 function loosen() {
@@ -282,11 +295,11 @@ function shelves() {
   const on = active(), sel = route().id, seg = (k, now, list) => `<div class="group" role="group">${list.map(([v, w]) => `<button type="button" data-k="${k}${v}" data-do="${k}" data-v="${v}" ${press(now === v)}>${w}</button>`).join('')}</div>`;
   const hits = (c, r) => on ? books().filter((b) => fits(b) && String(b.shelf).startsWith(c) && (!r || b.shelf.endsWith(r))).length : 0;
   const tag = (w, n) => on ? `${w} (${n})` : w, row = back ? 'B' : 'F', show = wide.matches ? CASES : [cab], rows = (r) => show.reduce((n, c) => n + hits(c, r), 0), every = books();
-  const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 12 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
+  const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 12 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
   const tip = store.get('tip') ? '' : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
   return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
 <div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case">${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div></div>`; }).join('')}</div></div>`).join('')}</div>
-<p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span></div></section>`;
+<p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span><span><i class="l"></i>Read 3 times or more</span></div></section>`;
 }
 /** The books of a series in order, one of each number. */
 const inOrder = (s) => books().filter((b) => b.series === s && b.num != null).sort((a, b) => a.num - b.num || (a.no ?? 1e9) - (b.no ?? 1e9)).filter((b, i, l) => !i || l[i - 1].num !== b.num);
@@ -300,7 +313,7 @@ function now() {
     const gap = n && Number.isInteger(b.num) && n.num > b.num + 1 ? `Book ${b.num + 1} isn't on your shelves` : '';
     return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span></button>
 <div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.length < 8 ? `<span class="dots" aria-hidden="true">${row.map((x) => `<i class="${state(x)}"></i>`).join('')}</span>` : ''}<span class="words">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</span></button>` : ''}</div></div>
-<div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall')}${METERS.map(([m, w]) => miniBar(b, m, w)).join('')}</div>
+<div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall', LIKED)}${METERS.map(([m, w, ask]) => miniBar(b, m, w, ask)).join('')}</div>
 <button type="button" class="lower" data-k="lower-${esc(b.id)}" data-do="lower" aria-label="Put this panel away">${icon('down')}</button>
 <div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span></button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
   }).join('')}</div>`;
@@ -345,12 +358,12 @@ let editing = null;
 function bar(b, m, w, ask) {
   const her = m === 'rating' ? b.rating : b['her_' + m], his = m === 'rating' ? b.guess : b[m], v = her ?? his;
   const who = her != null ? 'yours' : his != null ? "Claude's guess" : 'no score yet';
-  return `<div class="meter"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-labelledby="l-${m}" ${ask ? `aria-describedby="q-${m}"` : ''} aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output>${ask ? `<small id="q-${m}">${ask}</small>` : ''}</div>`;
+  return `<div class="meter${m === 'rating' ? ' overall' : ''}"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-labelledby="l-${m}" ${ask ? `aria-describedby="q-${m}"` : ''} aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output>${ask ? `<small id="q-${m}">${ask}</small>` : ''}</div>`;
 }
 /** The same meter, small enough for the pinned bar. */
-function miniBar(b, m, w) {
+function miniBar(b, m, w, ask) {
   const her = m === 'rating' ? b.rating : b['her_' + m], v = val(b, m), who = her != null ? 'yours' : v != null ? "Claude's guess" : 'no score yet';
-  return `<div class="bar mini" role="slider" tabindex="0" data-k="d-${esc(b.id)}-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-label="${w}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><span>${w}</span><output>${v ?? '–'}</output><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div>`;
+  return `<div class="bar mini${m === 'rating' ? ' overall' : ''}" role="slider" tabindex="0" data-k="d-${esc(b.id)}-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-label="${w}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><span>${w}</span><output>${v ?? '–'}</output><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i>${ask ? `<small aria-hidden="true">${ask}</small>` : ''}</div>`;
 }
 const times = (n) => n === 1 ? 'once' : n === 2 ? 'twice' : n ? `${n} times` : 'not yet';
 const niceDate = (d) => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -369,7 +382,7 @@ function card(b) {
 <p style="margin-top:10px"><button type="button" class="chip kind" data-do="kindfind" data-v="${symbol(b)}" title="Show every book of this kind">${icon(symbol(b))}${KINDS[symbol(b)]}</button></p>
 ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check)} <button type="button" class="plain" data-do="checked">Done</button></p>` : ''}
 <h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>
-<h3>Your ratings</h3>${bar(b, 'rating', 'Overall')}${METERS.map(([m, w, ask]) => bar(b, m, w, ask)).join('')}
+<h3>Your ratings</h3>${bar(b, 'rating', 'Overall', LIKED)}${METERS.map(([m, w, ask]) => bar(b, m, w, ask)).join('')}
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
 <h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
 <h3>How often?</h3>${readLog(b)}
@@ -387,7 +400,10 @@ function form(b) {
 <p class="soft" style="margin-top:12px">Shelf codes: B3 is the right cabinet, shelf 3, front row. B3B is the row behind it.</p><div class="row"><button class="main">${b ? 'Save' : 'Add to the library'}</button><button type="button" data-do="cancel">Cancel</button></div></form>`;
 }
 /* ---------- linking devices and backups ---------- */
-let offered = null, showQr = false, saves = null, sure = '';
+let offered = null, showQr = false, saves = null, sure = '', lastSave = null;
+/** The newest dated copy, by the date at the end of its name. */
+const newest = (l) => { const at = (n) => n.match(/\d{4}-\d\d-\d\d( \d\d\.\d\d)?$/)?.[0] || ''; return l.filter(at).sort((a, b) => at(a) < at(b) ? 1 : -1)[0] || ''; };
+const findLastSave = () => { if (link && !window.SEED) ask({ backups: 1 }).then((a) => { if (!a.backups) return; lastSave = newest(a.backups); if (route().view === 'dad' && !typing()) draw(); }).catch(() => {}); };
 const clock = (t) => { const d = new Date(t), day = d.toDateString() === new Date().toDateString() ? 'today' : niceDate([d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-')); return `${day} at ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
 /** The link and its key travel after the #, which browsers never send to a server. */
 const pairLink = () => `${location.href.split('#')[0]}#pair=${encodeURIComponent(link.url)}~${link.code}`;
@@ -406,7 +422,7 @@ const saveName = (n) => {
 };
 const linked = () => `<div class="row"><button type="button" class="main" data-k="sync" data-do="syncnow">${icon('sync')}Sync now</button></div>
 <h3>Add another device</h3>${showQr ? `<div class="qr">${qrCode(pairLink())}</div><ol><li>On the tablet or phone, open the camera and point it at this code.</li><li>Open the link in Chrome.</li><li>Tap "Link this device".</li></ol><p class="soft">Anyone with this code can open the library, so don't share a picture of it.</p><div class="row"><button type="button" data-k="copy" data-do="copylink">Copy the link instead</button><button type="button" data-k="qr" data-do="qr">Hide the code</button></div>` : '<p>Show a code here, then scan it with the tablet or phone.</p><div class="row"><button type="button" data-k="qr" data-do="qr">Show the code</button></div>'}
-<h3>Backups</h3><p>The sheet saves a copy before the first change of each day, and keeps the last 14.</p><div class="row"><button type="button" data-k="backup" data-do="backup">Back up now</button>${saves ? '' : '<button type="button" data-k="saves" data-do="saves">Show the backups</button>'}</div>
+<h3>Backups</h3><p id="lastsave"><strong>Last backup: ${lastSave ? esc(saveName(lastSave)) : lastSave === '' ? 'none yet' : 'checking the sheet…'}</strong></p><p>The sheet saves a copy before the first change of each day, and keeps the last 14.</p><div class="row"><button type="button" data-k="backup" data-do="backup">Back up now</button>${saves ? '' : '<button type="button" data-k="saves" data-do="saves">Show the backups</button>'}</div>
 ${saves ? saves.length ? `<ul class="saves">${saves.map((n) => `<li><span>${esc(saveName(n))}</span>${sure === n ? `<div class="stack"><p><strong>Put the whole library back to this copy?</strong> Changes made since then will be undone on every device. The library as it is now is saved first, so you can come back.</p><div class="row"><button type="button" class="main holdit" data-k="yes" data-hold="restore" data-do="held" data-v="${esc(n)}"><span>Hold to restore</span></button><button type="button" data-k="no" data-do="sure" data-v="">Cancel</button></div></div>` : `<button type="button" data-k="r-${esc(n)}" data-do="sure" data-v="${esc(n)}">Restore</button>`}</li>`).join('')}</ul>` : '<p class="soft">No backups yet. The first is made with the first change.</p>' : ''}`;
 /** Asks the sheet for something only it can do, and says so plainly when it can't. */
 async function request(body, done) {
@@ -416,7 +432,7 @@ async function request(body, done) {
 async function restore(name) {
   await sync();
   if (queue.length || problem || busy) return say('Some changes are still waiting to be saved. Sync first, then restore.');
-  await request({ restore: name, schema: SCHEMA }, (a) => { sure = ''; saves = null; undo = null; rev = a.rev; load(a.data); save(); say(`Restored: ${saveName(name)}.`); });
+  await request({ restore: name, schema: SCHEMA }, (a) => { sure = ''; saves = null; undos = []; rev = a.rev; load(a.data); save(); say(`Restored: ${saveName(name)}.`); });
 }
 
 const offer = () => `<div class="panel stack"><h2>Link this device?</h2><p>The library will open here with all its books, and changes will be shared with the other devices.</p><p class="error" role="alert"></p><div class="row"><button type="button" class="main" data-k="link" data-do="linkit">Link this device</button><button type="button" data-do="nolink">Not now</button></div></div>`;
@@ -518,6 +534,26 @@ function spread(from, apply) {
   if (!document.startViewTransition || still.matches) return done();
   document.startViewTransition(done).ready.then(() => document.documentElement.animate({ clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${x}px ${y}px)`] }, { duration: 520, easing: 'cubic-bezier(.3,.6,.2,1)', pseudoElement: '::view-transition-new(root)' })).catch(() => {});
 }
+/** Turns shelves over like two-sided boards: the old face rolls away while the new one comes round with it. */
+function turnRound(shelves) {
+  const find = (s) => $(`.shelf[data-shelf="${s}"]`);
+  const old = still.matches ? [] : shelves.map((s) => { const el = find(s); return el && [s, el.cloneNode(true), el.querySelector('.books').scrollLeft]; }).filter(Boolean);
+  draw();
+  old.forEach(([s, face, x], i) => {
+    const now = find(s);
+    if (!now) return;
+    const d = now.classList.contains('behind') ? 1 : -1, o = { duration: 640, delay: (i % 5) * 55, easing: 'cubic-bezier(.45,.02,.2,1.04)', fill: 'backwards' };
+    // seen for its own half of the turn only: browsers forget to hide the back of a box that scrolls
+    const at = (deg, back, opacity, offset) => ({ opacity, offset, transform: `perspective(1300px) translateZ(${back}px) rotateX(${deg * d}deg)` });
+    face.inert = true; face.classList.add('face'); face.removeAttribute('data-shelf');
+    face.querySelectorAll('[data-k]').forEach((n) => n.removeAttribute('data-k'));
+    Object.assign(face.style, { top: now.offsetTop + 'px', left: now.offsetLeft + 'px', width: now.offsetWidth + 'px', height: now.offsetHeight + 'px' });
+    now.after(face); face.querySelector('.books').scrollLeft = x;
+    now.classList.add('turning');
+    move(now, [at(180, 0, 0, 0), at(90, -90, 0, .5), at(90, -90, 1, .5), at(0, 0, 1, 1)], o).onfinish = () => now.classList.remove('turning');
+    move(face, [at(0, 0, 1, 0), at(-90, -90, 1, .5), at(-90, -90, 0, .5), at(-180, 0, 0, 1)], { ...o, fill: 'both' }).onfinish = () => face.remove();
+  });
+}
 const DO = {
   theme: (v) => { store.set('theme', v); spread(`[data-k=th-${v}]`, () => theme(v)); },
   owndark: (v) => { store.set('mytheme', { ...own(), dark: !!v }); spread(`[data-k=own-${v ? 'dark' : 'light'}]`, () => theme('Own')); },
@@ -528,12 +564,18 @@ const DO = {
   finish: (v) => { const b = db.Books.get(v), n = nextOf(b); setState(b, 'Read', n ? `Finished! Next is ${n.title}.` : 'Finished!'); cheer(); },
   open: (v) => go(`${route().view}/${encodeURIComponent(v)}`), close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
   add: () => go('add'), cancel: () => { if (editing) { editing = null; draw(); } else go('shelves'); }, edit: () => { editing = route().id; draw(); $('#card').scrollTop = 0; $('#edit input').focus(); },
-  undo: () => { const u = undo; undo = null; $('#toast').innerHTML = ''; for (const r of u || []) write(...r); },
+  undo: () => {
+    const u = undos.pop();
+    if (!u) return;
+    // a field that something else has changed since then is left alone
+    u.was.forEach(([t, id, old], i) => { const set = u.set[i][2], back = Object.fromEntries(Object.entries(old).filter(([f]) => (db[t].get(id)?.[f] ?? null) === (set[f] ?? null))); if (Object.keys(back).length) write(t, id, back); });
+    say(`Undone: ${u.words}`, undos.length);
+  },
   panel: () => { panel = !panel; draw(); if (panel) move($('section.filters'), [{ opacity: 0, transform: 'translateY(-8px)' }, {}]); }, clear: () => { f = blank(); $('#find').remove(); draw(); },
-  cab: (v) => { const d = v > cab ? 1 : -1; cab = v; flipped.clear(); draw(); slide(d); }, back: (v) => { const d = v === 'B' ? 1 : -1; back = v === 'B'; flipped.clear(); draw(); slide(d); },
+  cab: (v) => { const d = v > cab ? 1 : -1; cab = v; flipped.clear(); draw(); slide(d); }, back: (v) => { if (back === (v === 'B') && !flipped.size) return; const l = [...document.querySelectorAll('.shelf')].map((s) => s.dataset.shelf).filter((s) => (back !== flipped.has(s)) !== (v === 'B')); back = v === 'B'; flipped.clear(); turnRound(l); },
   fop: (v) => { f.m[v][0] = { min: 'max', max: 'is', is: 'min' }[f.m[v][0]]; draw(); showFirst(); },
   step: (v) => { stepping = true; history.replaceState(null, '', `#${route().view}/${encodeURIComponent(v)}`); arrive(); }, raise: () => sink(false), lower: () => sink(true),
-  flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); draw(); move($(`[data-shelf="${v}"] .books`), [{ transform: 'perspective(900px) rotateX(-75deg)', opacity: 0 }, {}], { duration: 320 }); },
+  flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); turnRound([v]); },
   seriesfind: (v) => { f = { ...blank(), series: v }; sort = 'series'; go('books'); },
   ftag: (v) => { f.tags = toggle(f.tags, v); draw(); }, any: (v) => { f.any = !!v; draw(); }, fstate: (v) => { f.states = toggle(f.states, v); draw(); }, fgenre: (v) => { f.genres = toggle(f.genres, v); draw(); },
   use: (v) => { f = { ...blank(), ...searches()[v] }; draw(); showFirst(); },
@@ -544,9 +586,10 @@ const DO = {
   kindfind: (v) => { f = { ...blank(), kind: v }; go('shelves'); showFirst(); }, tagfind: (v) => { f = { ...blank(), tags: [v] }; go('shelves'); showFirst(); },
   syncnow: async () => { if (!navigator.onLine) return say('No internet. Your changes are safe here and will sync later.'); await sync(); say(problem || (queue.length ? 'Still sending. Give it a moment.' : 'Everything is up to date.')); },
   qr: () => { showQr = !showQr; draw(); }, copylink: async () => { try { await navigator.clipboard.writeText(pairLink()); say('Copied. Send it only to your own device.'); } catch { say('Copying is blocked here. Scan the code instead.'); } },
-  saves: () => request({ backups: 1 }, (a) => { saves = a.backups; }), backup: () => request({ backup: 1 }, (a) => { saves = a.backups; say('Backed up.'); }),
+  saves: () => request({ backups: 1 }, (a) => { saves = a.backups; }), backup: () => request({ backup: 1 }, (a) => { saves = a.backups; lastSave = newest(saves); say('Backed up.'); }),
   sure: (v) => { sure = v; draw(); $('[data-k=yes]')?.focus(); }, restore,
   held: (v, e) => { if (!e.detail) DO.restore(v); else say('Keep holding until it fills.'); },
+  home: () => { if (active()) DO.clear(); scrollTo(0, 0); },
   nolink: () => { offered = null; go('shelves'); },
   linkit: async () => {
     const btn = $('[data-k=link]'), o = offered; btn.disabled = true; btn.textContent = 'Linking…'; $('.panel').insertAdjacentHTML('afterend', `<div class="bones" aria-hidden="true">${`<div>${'<i></i>'.repeat(24)}</div>`.repeat(3)}</div>`);
@@ -572,9 +615,24 @@ document.addEventListener('pointerup', (e) => {
 });
 document.addEventListener('pointercancel', () => { if (drag?.on) draw(); drag = null; });
 /* The panel sinks to the floor when she scrolls down, opens a book or flicks it away, and grows back from its tab. */
-let lastY = 0, sunk = !!store.get('sunk'), away = false;
-const floor = () => { const on = sunk || away; document.body.classList.toggle('sunk', on); const d = $('.dock'); if (d) d.inert = on; };
-function sink(on) { sunk = on; away = false; store.set('sunk', on); lastY = scrollY; floor(); $(on ? '.tab' : '.dock .main')?.focus({ preventScroll: true }); }
+let lastY = 0, sunk = !!store.get('sunk'), away = false, peek = false, peeking;
+function floor() {
+  const on = (sunk || away) && !peek, d = $('.dock'), tab = $('.tab');
+  // the panel grows out of its tab, so it has to know how wide the tab is
+  if (d && tab?.offsetWidth) d.parentElement.style.setProperty('--tab', tab.offsetWidth + 'px');
+  document.body.classList.toggle('sunk', on);
+  if (d) d.inert = on;
+}
+/* A mouse resting at the bottom of the window opens the panel for as long as it stays there. */
+document.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || e.buttons) return;
+  const d = $('.dock');
+  if (peek) { if (!d || e.clientY < d.getBoundingClientRect().top - 24) { peek = false; floor(); } return; }
+  const low = d && (sunk || away) && e.clientY > innerHeight - 22;
+  if (!low) { clearTimeout(peeking); peeking = 0; } else if (!peeking) peeking = setTimeout(() => { peeking = 0; peek = true; floor(); }, 140);
+});
+document.documentElement.addEventListener('mouseleave', () => { clearTimeout(peeking); peeking = 0; if (peek) { peek = false; floor(); } });
+function sink(on) { sunk = on; away = peek = false; store.set('sunk', on); lastY = scrollY; floor(); $(on ? '.tab' : '.dock .main')?.focus({ preventScroll: true }); }
 addEventListener('scroll', () => { if (scrollY < 8) away = !!(route().id && db?.Books.get(route().id)); else if (scrollY > lastY + 24) away = true; else { if (scrollY < lastY) lastY = scrollY; return; } if (scrollY >= 8) lastY = scrollY; floor(); }, { passive: true });
 /* Flicks: down on the panel sinks it, up on its tab raises it, sideways on a card turns to the next book. */
 let flick = null;
@@ -601,6 +659,7 @@ document.addEventListener('pointerdown', (e) => {
   letGo(); swallow = false;
   const el = e.target.closest?.('.shelf');
   if (!el || !e.isPrimary || e.button) return;
+  if (e.target.matches('.books') && e.offsetY >= e.target.clientHeight) return; // that is the scroll bar
   el.classList.add('holding');
   hold = { el, x: e.clientX, y: e.clientY, t: setTimeout(() => { swallow = true; letGo(); navigator.vibrate?.(12); DO.flip(el.dataset.shelf); }, 400) };
 });
@@ -634,6 +693,7 @@ document.addEventListener('change', (e) => {
   if (e.target.name === 'series' && e.target.form?.id === 'edit') { const s = books().find((b) => b.series === e.target.value.trim()); if (s) { e.target.form.genre.value = s.genre; if (!editing && s.shelf && !e.target.form.shelf.value) e.target.form.shelf.value = s.shelf; if (!e.target.form.author.value) e.target.form.author.value = s.author || ''; } }
 });
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches?.('input,textarea') && undos.length) { e.preventDefault(); return DO.undo(); }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   const bar = e.target.closest?.('.bar'), sp = e.target.closest?.('.spine');
   if (step && e.target.dataset?.k === 'fit') { e.preventDefault(); return setFit(Math.min(5, Math.max(1, (current().fit ?? 3) + step))); }
@@ -679,6 +739,7 @@ function turnTo(b) {
 function arrive() {
   takeOffer(); editTags = false; if (editing !== route().id) editing = null;
   if (route().view !== 'books') picked = null;
+  if (route().view === 'dad') findLastSave();
   if (route().view === 'add') { $('#main').innerHTML = ''; draw(); $('#edit input')?.focus(); return; }
   const b = db && route().view === 'shelves' && db.Books.get(route().id), show = b ? turnTo(b) : null;
   if (route().id) away = true;
@@ -694,8 +755,13 @@ setInterval(() => { if (!document.hidden && navigator.onLine) sync(); }, 60000);
 const kept = window.SEED || store.get('data');
 if (kept) load(kept);
 takeOffer();
-if (route().id && db) arrive(); else draw();
+if (db && (route().id || route().view === 'dad')) arrive(); else draw();
 sync();
-if (!window.SEED && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!window.SEED && 'serviceWorker' in navigator) {
+  // a new version takes over by itself, unless she is in the middle of typing; everything else is already saved
+  const updating = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (updating && !typing() && !editing && route().view !== 'add') location.reload(); });
+  navigator.serviceWorker.register('sw.js').then((r) => document.addEventListener('visibilitychange', () => { if (!document.hidden) r.update().catch(() => {}); })).catch(() => {});
+}
 navigator.storage?.persist?.();
 theme(store.get('theme'));
