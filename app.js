@@ -89,7 +89,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src', 'fave'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -824,27 +824,34 @@ const quotesOf = (id) => [...db.Quotes.values()].filter((q) => q.book_id === id 
 const waiting = () => [...db.Quotes.values()].filter((q) => found_(q) && !kept_(q));
 /** One pair of speech marks around it, unless the line has its own inside. */
 const marks = (t) => { const x = String(t).trim(), core = x.replace(/^["“]|["”]$/g, ''); return /["“”]/.test(core) ? /^["“]/.test(x) ? esc(x) : `“${esc(x)}”` : `“${esc(core)}”`; };
-const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>Page ${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button></figcaption></figure>`; };
-/** A new quote every minute, in a shuffled order that goes through all of them before one comes round again. */
+const likeIt = (q) => `<button type="button" class="heart" data-k="fave-${esc(q.id)}" data-do="fave" data-v="${esc(q.id)}" ${press(!!q.fave)} aria-label="A favourite">${icon('g-hearts')}</button>`;
+const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>Page ${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button>${likeIt(q)}</figcaption></figure>`; };
+/** A new quote every minute, in a shuffled order that goes through all of them. Favourites are in it twice. */
+let onShow = {};
 function quoteNow() {
-  const l = [...db.Quotes.values()].filter((q) => kept_(q) && String(q.text).length < 190).sort((a, b) => mix(a.id) - mix(b.id));
-  return l[Math.floor(Date.now() / 6e4) % l.length];
+  const at = Math.floor(Date.now() / 6e4), same = onShow.at === at && db.Quotes.get(onShow.id);
+  if (same && kept_(same)) return same; // liking one must not swap it under her finger
+  const l = [...db.Quotes.values()].filter((q) => kept_(q) && String(q.text).length < 190).flatMap((q) => q.fave ? [[mix(q.id), q], [mix(q.id + ' again'), q]] : [[mix(q.id), q]]).sort((a, b) => a[0] - b[0]), q = l[at % l.length]?.[1];
+  onShow = { at, id: q?.id };
+  return q;
 }
 const mix = (id) => [...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
 setInterval(() => {
   const p = $('.today-quote p'), q = p && !document.hidden && quoteNow();
   if (!q || p.dataset.q === q.id || grab || drag || gliding || pulled) return; // quotes differ in height, so not while a hand is on the shelves
-  const turnOver = () => { p.innerHTML = quoteLine(q); p.dataset.q = q.id; move(p, [{ opacity: 0, transform: 'translateY(6px)' }, {}], { duration: 420 }); }, a = move(p, [{}, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 260 });
+  const turnOver = () => { p.innerHTML = quoteLine(q); p.dataset.q = q.id; $('.today-quote .heart').outerHTML = likeIt(q); move(p, [{ opacity: 0, transform: 'translateY(6px)' }, {}], { duration: 420 }); }, a = move(p, [{}, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 260 });
   if (a) a.onfinish = turnOver; else turnOver();
 }, 5000);
 const quoteLine = (q) => `${marks(q.text)} <span class="soft">${esc(db.Books.get(q.book_id)?.title)}</span>`;
 function quoteStrip() {
   const q = store.get('quoteoff') === today() ? null : quoteNow();
-  return q ? `<div class="tip today-quote"><p data-q="${esc(q.id)}">${quoteLine(q)}</p><button type="button" class="round" data-k="quoteoff" data-do="quoteoff" aria-label="Put the quotes away for today">${icon('x')}</button></div>` : '';
+  return q ? `<div class="tip today-quote"><p data-q="${esc(q.id)}">${quoteLine(q)}</p>${likeIt(q)}<button type="button" class="round" data-k="quoteoff" data-do="quoteoff" aria-label="Put the quotes away for today">${icon('x')}</button></div>` : '';
 }
+let onlyFaves = false, liked = null; // liked: as it was when she opened the page, so nothing jumps while she taps
 function quotes() {
-  const l = [...db.Quotes.values()].filter(kept_).sort((a, b) => String(b.added).localeCompare(String(a.added)) || (a.id < b.id ? 1 : -1));
-  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div>${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
+  const all = [...db.Quotes.values()].filter(kept_), fave = (q) => liked.has(q.id); liked ||= new Set(all.filter((q) => q.fave).map((q) => q.id));
+  const l = all.filter((q) => !onlyFaves || q.fave || fave(q)).sort((a, b) => fave(b) - fave(a) || String(b.added).localeCompare(String(a.added)) || (a.id < b.id ? 1 : -1));
+  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><div class="row">${onlyFaves || all.some((q) => q.fave) ? `<button type="button" data-k="onlyfaves" data-do="onlyfaves" ${press(onlyFaves)}>${icon('g-hearts')}Favourites</button>` : ''}<button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div></div>${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : onlyFaves ? '<p class="soft">No favourites yet. Tap the heart on a quote you love.</p>' : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
 }
 /** The form sits outside the page, so a sync can never wipe what she is typing. */
 function askQuote(b, q) {
@@ -942,7 +949,7 @@ async function seekQuotes() {
   const me = quest = { on: true, t0: Date.now(), note: 'Asking Wikiquote which books it knows…', got: 0 }, show = () => { if (route().view === 'dad' && !typing()) draw(); else showJobs(); };
   show();
   try {
-    const taken = new Set([...db.Quotes.values()].filter((q) => q.text && (q.state === 'hers' || q.state === 'yes')).map((q) => bare(q.text))), stands = new Set(), seen = new Set();
+    const taken = new Set([...db.Quotes.values()].filter((q) => q.text && (q.state === 'hers' || q.state === 'yes' || q.fave && found_(q))).map((q) => bare(q.text))), stands = new Set(), seen = new Set();
     // of two copies, the one she has read comes first, or its quotes would wait for the other
     const l = books().sort((a, b) => isRead(b) - isRead(a)).filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
     const names = [...new Set(l.flatMap((b) => [clean(b.title), b.series && clean(b.series), writer(b)]).filter(Boolean))], real = new Map(), pages = new Map();
@@ -965,7 +972,7 @@ async function seekQuotes() {
       if (found.length) save();
     }
     // after a full search, whatever an earlier one put in and this one would not is taken out
-    if (me.on) for (const q of db.Quotes.values()) if (found_(q) && !stands.has(q.id)) write('Quotes', q.id, { state: 'old' }, true);
+    if (me.on) for (const q of db.Quotes.values()) if (found_(q) && !q.fave && !stands.has(q.id)) write('Quotes', q.id, { state: 'old' }, true);
     me.note = `${me.on ? 'Done' : 'Stopped'}. ${me.got ? `${me.got} new ${me.got === 1 ? 'quote' : 'quotes'} found.` : 'Nothing new was found.'}`;
   } catch (x) { me.note = `${/^Wikiquote/.test(x.message) ? x.message : 'Wikiquote could not be reached.'} ${me.got ? 'What was found is saved. ' : ''}Try again in a few minutes.`; }
   me.on = false; save(); syncSoon(); show();
@@ -1345,6 +1352,7 @@ const DO = {
   notnow: (v) => { notNow.add(v); draw(); }, startbook: (v) => { const b = db.Books.get(v); setState(b, 'Reading', `Enjoy ${b.title}. It is on shelf ${shortShelf(b.shelf) || 'not chosen yet'}.`); },
   wishcovers: () => { if (scout?.on) { scout.on = false; showJobs(); } else wishCovers(); }, wrongcover: (v) => change('Wishlist', v, { cover: 'none' }, 'Cover taken off.'),
   want: (v) => { const w = db.Wishlist.get(v); change('Wishlist', v, { want: w.want ? null : 1 }, w.want ? 'Back with the others.' : 'One you really want.'); }, wishmood: (v) => { wishGenre = wishGenre === v ? '' : v; draw(); }, addwish: askWish,
+  fave: (v) => { const on = !db.Quotes.get(v).fave; change('Quotes', v, { fave: on ? 1 : null }, on ? 'One of your favourites.' : 'Not a favourite any more.'); }, onlyfaves: () => { onlyFaves = !onlyFaves; liked = null; draw(); },
   morequotes: (v) => moreQuotes(db.Books.get(v)),
   takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
   addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => $('#quoting').close(),
@@ -1683,6 +1691,7 @@ function turnTo(b) {
   return () => { const el = $(`.spine[data-k="b-${CSS.escape(b.id)}"]`), row = el?.parentElement; if (!row) return; const x = el.offsetLeft - row.offsetLeft; if (x < row.scrollLeft + 20 || x > row.scrollLeft + row.clientWidth - 70) row.scrollLeft = x - row.clientWidth / 2; const y = el.getBoundingClientRect(); const over = y.top < 0 ? y.top - 30 : Math.max(0, y.bottom - innerHeight + 24); if (over) scrollBy({ top: over, behavior: still.matches ? 'auto' : 'smooth' }); };
 }
 function arrive() {
+  onlyFaves = false; liked = null;
   takeOffer(); editTags = false; if (editing !== route().id) editing = null;
   if (route().view !== 'books') picked = null;
   if (route().view === 'dad') findLastSave();

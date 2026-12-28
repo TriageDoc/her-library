@@ -275,7 +275,7 @@ body.open header{column-gap:7px}body.open #ranklink,body.open #syncbtn,body.open
 /* ---- quotes: pages pinned up, each in its book's colour ---- */
 textarea{width:100%;padding:12px 16px;border:1.5px solid var(--line);border-radius:14px;background:var(--bg);color:inherit;font:inherit;line-height:1.5;resize:vertical}form label textarea{margin-top:4px;font-weight:500}
 .wallpage .tools{justify-content:space-between}.wall-of{columns:330px;column-gap:18px}
-.quote{break-inside:avoid;margin:0 0 18px;padding:24px 24px 12px;border-radius:4px 22px 22px 22px;background:color-mix(in srgb,var(--g) 46%,#fffdf8);color:#26222e}.quote blockquote{margin:0;font:500 22px/1.4 var(--round);text-wrap:pretty;white-space:pre-line}.quote.long blockquote{font-size:17.5px;line-height:1.55}.quote .why{margin-top:12px;color:#4d4757}.quote figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin-top:8px;font-size:15px;color:#4d4757}.quote figcaption .plain{padding:0;color:#3b2a6b;text-align:left;font-size:15px}.quote figcaption .plain:last-child{margin-left:auto}
+.quote{break-inside:avoid;margin:0 0 18px;padding:24px 24px 12px;border-radius:4px 22px 22px 22px;background:color-mix(in srgb,var(--g) 46%,#fffdf8);color:#26222e}.quote blockquote{margin:0;font:500 22px/1.4 var(--round);text-wrap:pretty;white-space:pre-line}.quote.long blockquote{font-size:17.5px;line-height:1.55}.quote .why{margin-top:12px;color:#4d4757}.quote figcaption{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;margin-top:8px;font-size:15px;color:#4d4757}.quote figcaption .plain{padding:0;color:#3b2a6b;text-align:left;font-size:15px}.quote figcaption .plain:nth-last-child(2){margin-left:auto}
 #card .quote{margin-bottom:12px;padding:18px 18px 8px}#card .quote blockquote{font-size:18px}
 .today-quote{flex-wrap:nowrap;padding:8px 8px 8px 20px}.today-quote p{font:500 17px/1.4 var(--round)}.today-quote .round{width:44px;padding:0;background:none;flex:none}
 #quoting{width:min(560px,calc(100% - 28px));max-height:calc(100dvh - 28px);padding:26px 28px;border:0;border-radius:30px;background:var(--bg);color:var(--ink);box-shadow:0 24px 80px rgba(20,12,40,.4)}#quoting::backdrop{background:rgba(24,16,44,.5)}#quoting form>p.soft{margin-bottom:12px}
@@ -385,3 +385,5 @@ textarea{width:100%;padding:12px 16px;border:1.5px solid var(--line);border-radi
 @media (max-width:999px){#sync:empty,#sync.brief{display:none}}
 @media (max-width:600px){.playing>h2{visibility:hidden}.today{right:auto;left:0;padding:0}}
 #pull.over{z-index:11}
+:is(.quote,.today-quote) .heart{margin:0;color:#7d7589}.quote .heart{margin-right:-12px}:is(.quote,.today-quote) .heart[aria-pressed=true]{color:#d6336c}.today-quote{gap:4px}.today-quote p{flex:1}
+@media (min-width:1000px){#main:has(.case):has(.tip) #find{padding-bottom:12px}}
