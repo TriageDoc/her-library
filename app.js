@@ -244,8 +244,21 @@ const route = () => { const [v, id] = location.hash.slice(1).split('/'); return 
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
+/** Makes `old` look like `now` by changing only what differs, so the bookcase itself is never painted twice. */
+function patch(old, now) {
+  if (old.isEqualNode(now)) return;
+  if (old.nodeType !== now.nodeType || old.nodeName !== now.nodeName || old.nodeName === 'IMG') return old.replaceWith(now);
+  if (old.nodeType !== 1) { old.nodeValue = now.nodeValue; return; }
+  for (const { name } of [...old.attributes]) if (!now.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
+  const a = [...old.childNodes], b = [...now.childNodes];
+  if (a.length === b.length) a.forEach((n, i) => patch(n, b[i]));
+  else { a.forEach((n, i) => { if (b[i]) patch(n, b[i]); else n.remove(); }); old.append(...b.slice(a.length)); }
+}
+function put2(sel, html) { const old = $(sel), now = old.cloneNode(false); now.innerHTML = html; patch(old, now); }
 function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
+  document.querySelectorAll('.leaving').forEach((n) => n.remove());
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
   for (const n of document.querySelectorAll('nav a,#dadlink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
   $('header .main').hidden = !db;
@@ -255,13 +268,14 @@ function draw() {
   else if (r.view === 'add') { if (!$('#edit')) $('#main').innerHTML = `<div class="panel">${form(null)}</div>`; }
   else {
     // the search box is left alone while she types, or phone keyboards lose their place
-    if (!$('#find') || a?.dataset?.k !== 'q') $('#main').innerHTML = `<div id="find">${findBar()}</div><div id="filters"></div><div id="view"></div><div id="now"></div>`;
-    $('#now').innerHTML = r.view === 'shelves' && !active() && !panel ? now() : '';
-    $('#filters').innerHTML = tools(); $('#view').innerHTML = r.view === 'books' ? list() : shelves();
+    if (!$('#find')) $('#main').innerHTML = `<div id="find">${findBar()}</div><div id="filters"></div><div id="view"></div><div id="now"></div>`;
+    else if (a?.dataset?.k !== 'q') { put2('#find', findBar()); $('#find input').value = f.q; }
+    put2('#now', r.view === 'shelves' && !active() && !panel ? now() : '');
+    $('#filters').innerHTML = tools(); put2('#view', r.view === 'books' ? list() : shelves());
   }
   const name = db?.Settings.get('library_name')?.value || 'Her Library';
   $('#name').textContent = name; document.title = name;
-  for (const [code, x] of scrolls) { const el = $(`.books[data-code="${code}"]`); if (el) el.scrollLeft = x; }
+  for (const el of document.querySelectorAll('.books[data-code]')) { const x = scrolls.find(([code]) => code === el.dataset.code)?.[1] || 0; if (el.scrollLeft !== x) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
   floor(); rails(); status();
@@ -308,7 +322,7 @@ function shelves() {
   const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 11 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
   const tip = store.get('tip') ? '' : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
   return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
-<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><div class="rail" aria-hidden="true" hidden><i></i><b></b></div></div>`; }).join('')}</div></div>`).join('')}</div>
+<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="wall"></i><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><i class="shine"></i><div class="rail" aria-hidden="true" hidden><i></i><b></b></div></div>`; }).join('')}</div></div>`).join('')}</div>
 <p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span><span><i class="l"></i>Read 3 times or more</span></div></section>`;
 }
 /** The books of a series in order, one of each number. */
@@ -409,59 +423,84 @@ function form(b) {
 <div class="two"><label>Genre<select name="genre">${options(Object.keys(GENRES).map((g) => [g, g]), x.genre)}</select></label>${b ? '' : `<label>Read it?<select name="state">${options(STATES.map((s) => [s, s]), x.state)}</select></label>`}</div>
 <p class="soft" style="margin-top:12px">Shelf codes: B3 is the right cabinet, shelf 3, front row. B3B is the row behind it.</p><div class="row"><button class="main">${b ? 'Save' : 'Add to the library'}</button><button type="button" data-do="cancel">Cancel</button></div></form>`;
 }
-/* ---------- front covers, from Open Library ---------- */
-const picture = (id, size = 'M') => `https://covers.openlibrary.org/b/id/${encodeURIComponent(id)}-${size}.jpg?default=false`;
+/* ---------- front covers: Apple Books for the publisher's own artwork, Open Library when it has none ---------- */
+/** A saved cover is an Open Library number or an Apple artwork address. Anything else, such as 'none', shows no picture. */
+const picture = (v) => /^\d+$/.test(v || '') ? `https://covers.openlibrary.org/b/id/${v}-M.jpg?default=false` : /^https:\/\/is\d+-ssl\.mzstatic\.com\/image\/thumb\/[\w.\/%-]+$/.test(v || '') ? v : '';
 /** A book's real cover, laid over the drawn one, which shows through if the picture cannot load. */
-const front = (b) => /^\d+$/.test(b.cover || '') ? `<img class="front" src="${picture(b.cover)}" alt="" loading="lazy">` : '';
+const front = (b) => picture(b.cover) ? `<img class="front" src="${picture(b.cover)}" alt="">` : '';
 document.addEventListener('error', (e) => { if (e.target.matches?.('img.front')) e.target.remove(); }, true);
-let hunt = null; // {code, busy, note, items: [{b, ids, at, use, sure, work}]}
+let hunt = null; // {code, all, busy, note, items: [{b, pics, at, use, none, work, more}]}
 const bare = (s) => plain(s).replace(/\(.*?\)/g, ' ').replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim().replace(/^(the|a|an) /, '');
-const surname = (b) => bare((b.author || '').split(/,| and /)[0]).split(' ').at(-1);
-let asked = 0;
-/** Open Library allows one question a second, and prefers several books in each. */
+const writer = (b) => (b.author || '').split(/,| and /)[0].trim(), surname = (b) => bare(writer(b)).split(' ').at(-1);
+const words = (b) => b.title.replace(/\(.*?\)/g, ' ').replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim();
+const turns = {};
+/** Each library says how often it may be asked. */
+async function turn(who, gap) { const at = Math.max(Date.now(), turns[who] || 0); turns[who] = at + gap; await new Promise((r) => setTimeout(r, at - Date.now())); }
+/** Apple answers with a script, so it runs in a sealed frame that can see nothing of the library. */
+async function apple(term, more = '') {
+  await turn('apple', 3100);
+  return new Promise((done, fail) => {
+    const frame = document.createElement('iframe'), end = (f, x) => { clearTimeout(late); removeEventListener('message', hear); frame.remove(); f(x); };
+    const hear = (e) => { if (e.source === frame.contentWindow) e.data?.results ? end(done, e.data.results) : end(fail, new Error('Apple Books did not answer.')); }, late = setTimeout(() => end(fail, new Error('Apple Books did not answer.')), 15000);
+    const url = `https://itunes.apple.com/search?media=ebook&entity=ebook&term=${encodeURIComponent(term)}${more}&callback=got`;
+    addEventListener('message', hear); frame.hidden = true; frame.setAttribute('sandbox', 'allow-scripts');
+    frame.srcdoc = `<script>const got=(d)=>parent.postMessage({results:d.results||[]},'*')<\/script><script src="${esc(url)}" onerror="parent.postMessage(0,'*')"><\/script>`;
+    document.body.append(frame);
+  });
+}
 async function library(path) {
-  await new Promise((r) => setTimeout(r, Math.max(0, asked + 1100 - Date.now()))); asked = Date.now();
+  await turn('library', 1100);
   const r = await fetch('https://openlibrary.org' + path);
   if (!r.ok) throw new Error(r.status === 429 || r.status === 403 ? 'Open Library asks us to slow down. Wait five minutes, then try this row again.' : `Open Library answered ${r.status}. Try again in a few minutes.`);
   return r.json();
 }
-/** The best answers for one book. Sure means the same title and the same author. */
-function matches(b, docs) {
+/** The best answers for one book, best first. Sure means the same title and the same author. */
+function matches(b, found) {
   const t = bare(b.title), who = surname(b);
-  return docs.filter((d) => d.cover_i).map((d) => {
-    const x = bare(d.title), same = x === t, near = same || Math.min(x.length, t.length) > 5 && (x.startsWith(t + ' ') || t.startsWith(x + ' ') || t.endsWith(' ' + x)), author = !!who && (d.author_name || []).some((a) => bare(a).split(' ').includes(who));
-    return { id: String(d.cover_i), work: d.key, sure: same && author, rank: near ? (same ? 2 : 0) + (author ? 3 : 0) : -1 };
-  }).filter((m) => m.rank > 0).sort((a, b) => b.rank - a.rank);
+  return found.filter((d) => d.src).map((d) => {
+    const x = bare(d.title), head = bare(String(d.title).split(/[:(]/)[0]), same = x === t || head === t || t.length > 8 && x.endsWith(' ' + t), near = same || Math.min(x.length, t.length) > 5 && (x.startsWith(t + ' ') || t.startsWith(x + ' ') || t.endsWith(' ' + x)), author = !!who && d.by.some((a) => bare(a).split(' ').includes(who));
+    return { ...d, sure: same && author, rank: near ? (x === t || head === t ? 3 : same ? 2 : 0) + (author ? 3 : 0) : 0 };
+  }).filter((m) => m.rank).sort((a, b) => b.rank - a.rank);
 }
-async function findRow(code) {
-  const me = hunt = { code, busy: true, note: '', items: books().filter((b) => b.shelf === code && !b.cover).map((b) => ({ b, ids: [], at: 0, use: false, sure: false, work: '' })) }, l = me.items;
-  const fill = (part, docs) => { for (const i of part) { const m = matches(i.b, docs); if (!m.length || i.ids.length) continue; i.ids = [...new Set(m.map((x) => x.id))].slice(0, 6); i.work = m[0].work; i.sure = i.use = m[0].sure; } };
-  const words = (b) => b.title.replace(/\(.*?\)/g, ' ').replace(/["\\]/g, ' ').replace(/\s+/g, ' ').trim(), look = (q) => library(`/search.json?q=${encodeURIComponent(q)}&fields=key,title,author_name,cover_i&limit=100`);
-  const show = () => { if (hunt === me && route().view === 'covers') draw(); };
+const fromApple = (l) => l.map((d) => ({ title: d.trackName || '', by: [d.artistName || ''], src: picture(String(d.artworkUrl100 || '').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png)$/, '/400x600bb.jpg')), clean: true }));
+const fromLibrary = (l) => l.map((d) => ({ title: d.title || '', by: d.author_name || [], src: d.cover_i ? String(d.cover_i) : '', work: d.key }));
+async function findRow(code, all = false) {
+  const me = hunt = { code, all, busy: true, note: '', items: books().filter((b) => b.shelf === code && (all || !b.cover)).map((b) => ({ b, pics: [], at: 0 })) }, l = me.items;
+  const here = () => hunt === me && me.busy, show = () => { if (hunt === me && route().view === 'covers') draw(); };
+  const fill = (part, found) => { for (const i of part) { const m = matches(i.b, found).slice(0, 6), had = i.pics.length; if (!m.length) continue; i.work ||= m.find((x) => x.work)?.work; const seen = i.pics[i.at]?.src; i.pics = [...i.pics, ...m].filter((x, n, a) => a.findIndex((y) => y.src === x.src) === n).sort((a, b) => !!b.clean - !!a.clean); if (had && i.touched) i.at = Math.max(0, i.pics.findIndex((x) => x.src === seen)); if (!i.touched) { i.at = 0; i.use = !!(i.pics[0].clean && i.pics[0].sure); } } };
+  const clean = (i) => i.pics.some((x) => x.clean && x.sure);
+  let lost = '';
+  const attempt = async (job) => { try { return await job(); } catch (x) { lost = /^(Open Library|Apple Books) /.test(x.message) ? x.message : 'Open Library could not be reached.'; return []; } };
   draw();
-  try {
-    for (let n = 0; n < l.length; n += 8) { const part = l.slice(n, n + 8); me.note = `Looking up ${n + 1} to ${n + part.length} of ${l.length}…`; show(); fill(part, (await look(part.map(({ b }) => `(title:"${words(b)}"${surname(b) && !/[^a-z]/.test(surname(b)) && b.author.split(/,| and /)[0].includes(' ') ? ` AND author:"${surname(b)}"` : ''})`).join(' OR '))).docs || []); if (hunt !== me) return; }
-    // whatever is still missing gets one looser question each
-    const left = l.filter((i) => !i.ids.length);
-    for (const [n, i] of left.entries()) { me.note = `Looking again for ${n + 1} of ${left.length} harder ones…`; show(); fill([i], (await look(`${words(i.b)} ${surname(i.b)}`)).docs || []); if (hunt !== me) return; }
-    me.note = '';
-  } catch (x) { me.note = x.message.startsWith('Open Library') ? x.message : 'Open Library could not be reached. Check the internet, then try this row again.'; }
-  me.busy = false; show();
+  const names = [...new Set(l.map(({ b }) => writer(b)).filter((n) => n.includes(' ')))];
+  for (const [n, name] of names.entries()) { me.note = `Asking Apple Books about ${name} (${n + 1} of ${names.length})…`; show(); const r = await attempt(() => apple(name, '&attribute=authorTerm&country=gb&limit=200')); if (!here()) return; fill(l.filter(({ b }) => writer(b) === name), fromApple(r)); }
+  const rest = l.filter((i) => !clean(i));
+  for (let n = 0; n < rest.length; n += 8) { me.note = 'Asking Open Library about the rest…'; show(); const part = rest.slice(n, n + 8), q = part.map(({ b }) => `(title:"${words(b)}"${writer(b).includes(' ') && /^[a-z]+$/.test(surname(b)) ? ` AND author:"${surname(b)}"` : ''})`).join(' OR '), r = await attempt(async () => (await library(`/search.json?q=${encodeURIComponent(q)}&fields=key,title,author_name,cover_i&limit=100`)).docs || []); if (!here()) return; fill(part, fromLibrary(r)); }
+  for (const [n, i] of rest.entries()) { me.note = `Looking closer at ${i.b.title} (${n + 1} of ${rest.length})…`; show(); const r = await attempt(() => apple(`${words(i.b)} ${writer(i.b)}`, '&country=us&limit=10')); if (!here()) return; fill([i], fromApple(r)); }
+  me.busy = false; me.note = lost && !l.some((i) => i.pics.length) ? `${lost} Check the internet, then try this row again.` : ''; show();
 }
-/** Pictures of the other printings of the same book. */
-async function otherPictures(i) {
-  if (i.work && !i.more) { i.more = true; try { const e = await library(`${i.work}/editions.json?limit=100`); i.ids = [...new Set([...i.ids, ...(e.entries || []).flatMap((x) => x.covers || []).filter((c) => c > 0).map(String)])].slice(0, 40); } catch (x) { i.more = false; say(x.message.startsWith('Open Library') ? x.message : 'Open Library could not be reached.'); return; } }
-  if (i.ids.length < 2) return say('Open Library has only this picture.');
-  i.at = (i.at + 1) % i.ids.length; i.use = true; draw();
+/** English printings first, then those that do not say. Printings in other languages are left out. */
+const english = (l) => { const says = (x) => (x.languages || []).map((y) => y.key), en = l.filter((x) => says(x).includes('/languages/eng')); return [...en, ...l.filter((x) => !says(x).length)]; };
+/** Forward and back through the pictures. Past the last one, the other printings are fetched once. */
+async function leaf(i, step) {
+  i.touched = true;
+  if (step > 0 && i.at === i.pics.length - 1 && i.work && !i.more) { i.more = true; const e = await library(`${i.work}/editions.json?limit=100`).catch(() => { i.more = false; say('Open Library could not be reached.'); return {}; }), old = new Set(i.pics.map((x) => x.src)); i.pics.push(...[...new Set(english(e.entries || []).flatMap((x) => x.covers || []).filter((c) => c > 0).map(String))].filter((c) => !old.has(c)).slice(0, 40).map((src) => ({ src }))); }
+  const to = i.at + step;
+  if (to < 0 || to >= i.pics.length) { say(step > 0 ? 'That was the last picture.' : 'This is the first picture.'); } else i.at = to;
+  draw();
 }
 function covers() {
   if (!db) return '';
-  const rows = shelfCodes().filter((s) => /^[AB]/.test(s)).sort((a, b) => a.slice(0, 2) < b.slice(0, 2) ? -1 : a.slice(0, 2) > b.slice(0, 2) ? 1 : a < b ? 1 : -1).map((s) => [s, books().filter((b) => b.shelf === s)]).filter(([, l]) => l.length), name = (s) => `${s.slice(0, 2)} ${s[3] === 'B' ? 'back' : 'front'}`, h = hunt, n = h ? h.items.filter((i) => i.use).length : 0;
-  return `<section class="hunt"><p><a href="#dad">Back to For Dad</a></p><h2>Covers</h2><p class="soft">Choose a row. The titles are looked up in <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>, you check the pictures, and only the ones you keep are saved.</p>
-<div class="rowpick">${rows.map(([s, l]) => { const done = l.filter((b) => b.cover).length; return `<button type="button" data-k="row-${s}" data-do="coverrow" data-v="${s}" ${press(h?.code === s)}${h?.busy ? ' disabled' : ''}><strong>${name(s)}</strong><span>${done} of ${l.length}</span></button>`; }).join('')}</div>
-${h ? `<h3>${name(h.code)}</h3><p role="status">${h.note ? esc(h.note) : h.items.length ? `${h.items.filter((i) => i.sure).length} look right. ${h.items.filter((i) => i.ids.length && !i.sure).length} need your eye. ${h.items.filter((i) => !i.ids.length).length} not found.` : 'Every book in this row has a cover.'}</p>
-<ul class="hunted">${h.items.map((i, k) => `<li class="${i.use ? 'use' : ''}"><div class="cover" style="${paint(i.b)}">${icon(symbol(i.b))}<span>${esc(i.b.title)}</span>${i.ids.length ? `<img class="front" src="${picture(i.ids[i.at])}" alt="Cover found for ${esc(i.b.title)}">` : ''}</div><p><strong>${esc(i.b.title)}</strong></p>${i.ids.length ? `${i.sure ? '' : '<p class="soft">Is this the right one?</p>'}<button type="button" data-k="use-${k}" data-do="coveruse" data-v="${k}" ${press(i.use)}>${i.use ? 'Keeping it' : 'Keep it'}</button><button type="button" class="plain" data-k="other-${k}" data-do="coverother" data-v="${k}">Other pictures</button>` : `<p class="soft">${h.busy ? 'Waiting…' : 'Not found'}</p>`}</li>`).join('')}</ul>
-${h.items.length && !h.busy ? `<div class="count stuck"><strong>${n} to keep</strong><button type="button" class="main" data-k="coversave" data-do="coversave"${n ? '' : ' disabled'}>Save this row</button></div>` : ''}` : ''}</section>`;
+  const rows = shelfCodes().filter((s) => /^[AB]/.test(s)).sort((a, b) => a.slice(0, 2) < b.slice(0, 2) ? -1 : a.slice(0, 2) > b.slice(0, 2) ? 1 : a < b ? 1 : -1).map((s) => [s, books().filter((b) => b.shelf === s)]).filter(([, l]) => l.length), name = (s) => `${s.slice(0, 2)} ${s[3] === 'B' ? 'back' : 'front'}`, h = hunt, n = h ? h.items.filter((i) => i.use || i.none).length : 0, done = h ? books().filter((b) => b.shelf === h.code && b.cover).length : 0;
+  const tile = (i, k) => { const x = i.pics[i.at]; return `<li class="${i.use ? 'use' : ''}"><div class="cover" style="${paint(i.b)}">${icon(symbol(i.b))}<span>${esc(i.b.title)}</span>${x && !i.none ? `<img class="front" src="${picture(x.src)}" alt="Cover found for ${esc(i.b.title)}">` : ''}</div>
+<div class="leaf"><button type="button" data-k="back-${k}" data-do="coverback" data-v="${k}" aria-label="Picture before"${x && i.at ? '' : ' disabled'}>${icon('prev')}</button><span>${x ? `${i.at + 1} of ${i.pics.length}${i.work && !i.more ? '+' : ''}` : h.busy ? '…' : 'None'}</span><button type="button" data-k="on-${k}" data-do="coveron" data-v="${k}" aria-label="Next picture"${x && (i.at < i.pics.length - 1 || i.work && !i.more) ? '' : ' disabled'}>${icon('next')}</button></div>
+<p><strong>${esc(i.b.title)}</strong></p>${x && !x.clean && !i.none ? '<p class="soft">May be a photo of the book</p>' : x && !x.sure && !i.none ? '<p class="soft">Is this the right one?</p>' : ''}<button type="button" data-k="use-${k}" data-do="coveruse" data-v="${k}" ${press(i.use)}${x ? '' : ' disabled'}>${i.use ? 'This one is kept' : 'Keep this one'}</button><button type="button" class="plain" data-k="none-${k}" data-do="covernone" data-v="${k}" ${press(i.none)}>${i.none ? 'No cover, drawn one stays' : 'No cover'}</button></li>`; };
+  return `<section class="hunt"><p><a href="#dad">Back to For Dad</a></p><h2>Covers</h2><p class="soft">Choose a row. The titles are looked up in Apple Books and <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. Nothing is saved until you press Save, and Undo takes back a whole save.</p>
+<div class="rowpick">${rows.map(([s, l]) => `<button type="button" data-k="row-${s}" data-do="coverrow" data-v="${s}" ${press(h?.code === s)}><strong>${name(s)}</strong><span>${l.filter((b) => b.cover).length} of ${l.length}</span></button>`).join('')}</div>
+${h ? `<h3>${name(h.code)}</h3><p role="status">${h.note ? esc(h.note) : h.items.length ? `${h.items.filter((i) => i.use).length} ready to keep. ${h.items.filter((i) => i.pics.length && !i.use && !i.none).length} need your eye. ${h.items.filter((i) => !i.pics.length).length} not found.` : 'Every book in this row is done. Choose the next row.'}</p>
+<p class="row">${h.busy ? '<button type="button" data-k="coverstop" data-do="coverstop">Stop looking</button>' : ''}${done && !h.all ? `<button type="button" data-k="coverall" data-do="coverall">Look again at the ${done} already done</button>` : ''}</p>
+<ul class="hunted">${h.items.map(tile).join('')}</ul>
+${h.items.length ? `<div class="count stuck"><strong>${n} decided</strong><button type="button" class="main" data-k="coversave" data-do="coversave"${n ? '' : ' disabled'}>Save ${n === h.items.length ? 'this row' : 'these'}</button></div>` : ''}` : ''}</section>`;
 }
 /* ---------- linking devices and backups ---------- */
 let offered = null, showQr = false, saves = null, sure = '', lastSave = null;
@@ -514,7 +553,7 @@ function readScores(text) {
 const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>This is the trial copy. It holds all ${books().length} books, so you can both try the app before it is set up on her devices. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
 <p>${link ? `Connected. ${queue.length ? 'Some changes are still waiting to go.' : 'Everything is saved to the sheet.'}${lastSync ? ` Last synced ${clock(lastSync)}.` : ''}` : 'Paste the web app link from Apps Script. This device then holds the key to the library.'}</p>
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
-${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => b.cover).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
+${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => picture(b.cover)).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
 ${db ? '<h3>Add scores</h3><form id="addscores" class="stack"><label>Paste the scores from Claude. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}</div>`;
 
@@ -591,7 +630,7 @@ const PARTS = {
 };
 const SAMPLE = {
   books: { '': '#f9c9d9', Library: 'linear-gradient(90deg,rgba(0,0,0,.4),rgba(255,255,255,.2) 35%,rgba(0,0,0,.4)),linear-gradient(#d8ab55 0 2px,transparent 0) 0 8px/100% 18px,#5d1f22', Bookshop: 'linear-gradient(90deg,transparent 22%,rgba(255,255,255,.6) 22% 28%,transparent 28% 72%,rgba(255,255,255,.5) 72% 78%,transparent 78%),#ee9d8a', Birch: 'repeating-linear-gradient(0deg,rgba(90,75,55,.16) 0 1px,transparent 1px 3px),#d9c3bb', Enchanted: 'radial-gradient(#6fa8ff,#1b3a86)', Stars: 'radial-gradient(#fff3cd,#ffc95c)', Office: 'linear-gradient(#fff,#fff) 50% 45%/60% 50% no-repeat,#2f5f8f', Gallery: 'linear-gradient(#e08f80 0 6px,#fff 0)' },
-  shelf: { '': '#f3f1ee', Library: 'url(walnut-h.webp)', Bookshop: 'url(pine-h.webp)', Birch: 'url(birch-h.webp)', Enchanted: 'url(ebony-h.webp)', Stars: 'linear-gradient(#22305f 60%,#7b90d8 62%,#28356b)', Office: 'linear-gradient(#dfe5ea 55%,#fff 60%,#8b97a3)', Gallery: 'linear-gradient(#fff 70%,#141414 70% 76%,#fff 76%)' }
+  shelf: { '': '#f3f1ee', Library: 'url(walnut-crown.webp) -200px 0', Bookshop: 'url(pine-crown.webp) -200px 0', Birch: 'url(birch-crown.webp) -200px 0', Enchanted: 'url(ebony-crown.webp) -200px 0', Stars: 'linear-gradient(#22305f 60%,#7b90d8 62%,#28356b)', Office: 'linear-gradient(#dfe5ea 55%,#fff 60%,#8b97a3)', Gallery: 'linear-gradient(#fff 70%,#141414 70% 76%,#fff 76%)' }
 };
 /** A saved choice: a ready-made set by name, or the parts she picked. */
 const chosen = (v) => v && typeof v === 'object' ? v : LOOKS[v] ? { bg: v, books: v, shelf: v, lights: v === 'Bookshop' || v === 'Birch', snow: ['Bookshop', 'Birch', 'Stars'].includes(v) } : { bg: v || 'Lavender', books: '', shelf: '' };
@@ -605,30 +644,25 @@ function ownColours({ h, dark }) {
     : { main: `hsl(${h} 58% ${l}%)`, pale: `hsl(${h} 75% 89%)`, deep: `hsl(${h} 65% 20%)`, light: `hsl(${h} 62% 75%)` };
 }
 const css = (c) => Object.entries(c).map(([k, v]) => `--${k}:${v}`).join(';');
-/** Tiny uneven specks drifting down. */
-let snowing = null;
+/** Tiny uneven specks drifting down: painted once on three sheets, which the graphics chip then slides without any work here. */
+let snowing = '';
 function snow(colour) {
-  if (snowing?.colour === colour) return;
-  if (snowing) { cancelAnimationFrame(snowing.id); removeEventListener('resize', snowing.fit); snowing.sky.remove(); snowing = null; }
-  if (!colour || still.matches) return;
-  const sky = document.createElement('canvas'), g = sky.getContext('2d'), me = snowing = { colour, sky }, any = (a, b) => a + Math.random() * (b - a);
-  sky.id = 'snow'; sky.setAttribute('aria-hidden', 'true'); document.body.append(sky);
-  let w, h, flakes = [], last = 0;
-  const flake = (y) => ({ x: any(0, w), y, r: any(1, 2), long: any(1.2, 1.7), fall: any(22, 48), sway: any(3, 9), turn: any(0, 6.3), spin: any(-.5, .5), t: any(0, 9) });
-  me.fit = () => { w = innerWidth; h = innerHeight; const d = Math.min(2, devicePixelRatio || 1); sky.width = w * d; sky.height = h * d; g.scale(d, d); const n = Math.min(110, Math.round(w * h / 7000)); flakes = Array.from({ length: n }, (_, i) => flakes[i] || flake(any(0, h))); };
-  const fall = (now) => {
-    me.id = requestAnimationFrame(fall);
-    const dt = Math.min(.1, (now - last) / 1000);
-    if (dt < .03) return; // thirty times a second is plenty for something this slow
-    last = now; g.clearRect(0, 0, w, h); g.fillStyle = colour;
-    for (const f of flakes) {
-      f.t += dt; f.y += f.fall * dt; f.x += Math.sin(f.t * .8) * f.sway * dt; f.turn += f.spin * dt;
-      if (f.y > h + 5) Object.assign(f, flake(-5));
-      g.globalAlpha = Math.min(1, Math.max(0, f.y / 60)) * .9; g.save(); g.translate(f.x, f.y); g.rotate(f.turn);
-      g.beginPath(); g.ellipse(0, 0, f.r * f.long, f.r, 0, 0, 7); g.ellipse(f.r * .8, f.r * .55, f.r * .8, f.r * .7, .6, 0, 7); g.fill(); g.restore();
+  if (still.matches) colour = '';
+  if (snowing === colour) return;
+  snowing = colour; $('#snow')?.remove();
+  if (!colour) return;
+  const sky = document.createElement('div'), any = (a, b) => a + Math.random() * (b - a), W = 640, H = 720;
+  sky.id = 'snow'; sky.setAttribute('aria-hidden', 'true');
+  for (const [size, secs, sway] of [[1, 33, 11], [1.3, 23, 8], [1.6, 16, 6.5]]) {
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = W * 2; c.height = H * 2; g.scale(2, 2); g.fillStyle = colour;
+    for (let n = 0; n < 22; n++) {
+      const x = any(8, W - 8), y = any(8, H - 8), r = size * any(.75, 1.15), long = any(1.2, 1.7);
+      g.globalAlpha = any(.6, .95); g.save(); g.translate(x, y); g.rotate(any(0, 6.3)); g.beginPath(); g.ellipse(0, 0, r * long, r, 0, 0, 7); g.ellipse(r * .8, r * .55, r * .8, r * .7, .6, 0, 7); g.fill(); g.restore();
     }
-  };
-  me.fit(); addEventListener('resize', me.fit); me.id = requestAnimationFrame(fall);
+    const drift = document.createElement('div'), sheet = document.createElement('i'); drift.append(sheet); sky.append(drift);
+    drift.style.animationDuration = `${sway}s`; sheet.style.animationDuration = `${secs}s`; c.toBlob((b) => { const u = URL.createObjectURL(b); sheet.style.backgroundImage = `url(${u})`; });
+  }
+  document.body.append(sky);
 }
 function wear(v) {
   const root = document.documentElement, l = chosen(v), mine = l.bg === 'Own', d = root.dataset;
@@ -683,7 +717,7 @@ function turnRound(shelves, from) {
     const now = find(s), books = now?.querySelector('.books');
     if (!books) return;
     const box = books.getBoundingClientRect(), start = from == null ? 0 : from - box.left, wait = (x) => Math.min(480, Math.abs(x - start) * .5) + (many ? row % 5 * 70 : 0);
-    const at = (deg, lift, grow, shade) => ({ transform: `perspective(620px) translateY(${lift}px) rotateY(${deg}deg) scale(${grow})`, ...(many ? {} : { filter: `brightness(${shade})` }) });
+    const at = (deg, lift, grow) => ({ transform: `perspective(620px) translateY(${lift}px) rotateY(${deg}deg) scale(${grow})` });
     // the row that was there, laid over the new one
     was.inert = true; was.className = 'books leaving'; was.removeAttribute('data-code');
     Object.assign(was.style, { left: books.offsetLeft + 'px', top: books.offsetTop + 'px', width: books.offsetWidth + 'px', height: books.offsetHeight + 'px' });
@@ -744,10 +778,11 @@ const DO = {
   qr: () => { showQr = !showQr; draw(); }, copylink: async () => { try { await navigator.clipboard.writeText(pairLink()); say('Copied. Send it only to your own device.'); } catch { say('Copying is blocked here. Scan the code instead.'); } },
   saves: () => request({ backups: 1 }, (a) => { saves = a.backups; }), backup: () => request({ backup: 1 }, (a) => { saves = a.backups; lastSave = newest(saves); say('Backed up.'); }),
   sure: (v) => { sure = v; draw(); $('[data-k=yes]')?.focus(); }, restore,
-  coverrow: (v) => { findRow(v); },
-  coveruse: (v) => { const i = hunt.items[v]; i.use = !i.use; draw(); },
-  coverother: (v) => otherPictures(hunt.items[v]),
-  coversave: () => { const l = hunt.items.filter((i) => i.use); hunt = null; changeAll(l.map((i) => ['Books', i.b.id, { cover: i.ids[i.at] }]), `${l.length} ${l.length === 1 ? 'cover' : 'covers'} saved.`); scrollTo(0, 0); },
+  coverrow: (v) => { findRow(v); }, coverall: () => { findRow(hunt.code, true); }, coverstop: () => { hunt.busy = false; hunt.note = ''; draw(); },
+  coverback: (v) => leaf(hunt.items[v], -1), coveron: (v) => leaf(hunt.items[v], 1),
+  coveruse: (v) => { const i = hunt.items[v]; i.touched = i.use = true; i.none = false; draw(); }, // pressing it twice still means keep
+  covernone: (v) => { const i = hunt.items[v]; i.touched = true; i.none = !i.none; i.use = false; draw(); },
+  coversave: () => { const l = hunt.items.filter((i) => i.use || i.none), left = hunt.items.filter((i) => !l.includes(i)); hunt.items = left; changeAll(l.map((i) => ['Books', i.b.id, { cover: i.none ? 'none' : i.pics[i.at].src }]), `${l.length === 1 ? '1 book' : `${l.length} books`} saved.${left.length ? ` ${left.length} still to decide.` : ''}`); scrollTo(0, 0); },
   held: (v, e) => { if (!e.detail) DO.restore(v); else say('Keep holding until it fills.'); },
   home: () => { if (active()) DO.clear(); scrollTo(0, 0); },
   nolink: () => { offered = null; go('shelves'); },
