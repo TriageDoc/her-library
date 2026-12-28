@@ -397,13 +397,15 @@ let lastCard = '', trail = [], stepping = false;
 function drawCard(r) {
   const el = $('#card'), b = db && r.id ? db.Books.get(r.id) : null;
   document.body.classList.toggle('open', !!b);
-  if (!b) { el.hidden = true; el.innerHTML = ''; lastCard = ''; return; }
+  const flying = carry; carry = null;
+  if (!b) { flying?.tome.remove(); el.hidden = true; el.innerHTML = ''; lastCard = ''; return; }
   if (editing === b.id) { if (!$('#edit', el)) el.innerHTML = form(b); el.hidden = false; return; }
   const step = stepping, top = lastCard === b.id || step ? el.scrollTop : 0;
   stepping = false;
   // the arrows keep the order from when the card was opened, so a book that no longer fits the filter can't break the chain
   if (lastCard !== b.id && !step) trail = (r.view === 'books' ? listed() : onShelf(b.shelf).filter((x) => x.id === b.id || !active() || fits(x))).map((x) => x.id);
   el.innerHTML = card(b); const fresh = el.hidden; el.hidden = false; el.scrollTop = top;
+  if (flying) land(flying, $('.top .cover', el));
   if (fresh) move(el, [{ transform: 'translateX(48px)', opacity: 0 }, {}]);
   if (lastCard !== b.id) el.querySelectorAll('.bar b').forEach((x, i) => move(x, [{ width: 0 }, {}], { duration: 600, delay: 80 + i * 40, fill: 'backwards' }));
   if (lastCard !== b.id) { lastCard = b.id; if (!step) el.focus({ preventScroll: true }); }
@@ -820,7 +822,8 @@ const found_ = (q) => q.state === 'wait' && q.text && !'wk'.includes(q.id[0]) &&
 const kept_ = (q) => q.text && (q.state === 'hers' || (q.state === 'yes' && db.Books.has(q.book_id) || found_(q)) && isRead(db.Books.get(q.book_id)));
 const quotesOf = (id) => [...db.Quotes.values()].filter((q) => q.book_id === id && kept_(q));
 const waiting = () => [...db.Quotes.values()].filter((q) => found_(q) && !kept_(q));
-const marks = (t) => `“${esc(String(t).replace(/^["“]+|["”]+$/g, ''))}”`;
+/** One pair of speech marks around it, unless the line has its own inside. */
+const marks = (t) => { const x = String(t).trim(), core = x.replace(/^["“]|["”]$/g, ''); return /["“”]/.test(core) ? /^["“]/.test(x) ? esc(x) : `“${esc(x)}”` : `“${esc(core)}”`; };
 const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>Page ${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button></figcaption></figure>`; };
 /** A new quote every minute, in a shuffled order that goes through all of them before one comes round again. */
 function quoteNow() {
@@ -863,26 +866,48 @@ function saveQuote(t, d) {
 /** Wikiquote, asked politely: which pages exist first, fifty at a time, and then only those. */
 async function wiki(q) {
   await turn('wiki', 1000);
-  const r = await fetch('https://en.wikiquote.org/w/api.php?format=json&formatversion=2&origin=*&redirects=1&' + q);
+  const r = await fetch('https://en.wikiquote.org/w/api.php?format=json&formatversion=2&origin=*&redirects=1&' + q, { signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error(`Wikiquote answered ${r.status}.`);
-  return r.json();
+  const a = await r.json();
+  if (a.error && a.error.code !== 'missingtitle') throw new Error('Wikiquote is busy.'); // it says so inside a normal answer
+  return a;
+}
+const hasWords = (big, small) => !!small && ` ${big} `.includes(` ${small} `);
+/** The words of one entry, without who says it, where it stands, or the notes under it. */
+function lineOf(li) {
+  const c = li.cloneNode(true); c.querySelectorAll('ul,dl,ol,sup,style').forEach((x) => x.remove()); c.querySelectorAll('br').forEach((x) => x.replaceWith(' '));
+  const flat = (x) => x.textContent.replace(/\s+/g, ' ').trim(), who = c.querySelector('b,strong'), name = who ? flat(who) : '';
+  let t = flat(c);
+  if (name && name.length < 40 && t.startsWith(name) && /^:?\s*$/.test(t.slice(name.length, name.length + 1)) && (name.endsWith(':') || t[name.length] === ':')) { t = t.slice(name.length).replace(/^:/, '').trim(); who.remove(); }
+  else if (li.matches('dd')) t = t.replace(/^[A-Z][\w.'’]*( [A-Z][\w.'’]*){0,2}: /, '');
+  const bold = [...c.querySelectorAll('b,strong')].reduce((n, x) => n + x.textContent.length, 0) > t.length / 2; // editors put the best-known lines in bold
+  t = t.replace(/\s*\((p|pp|page|pages|ch|chapter)\b[^)]*\)\.?$/i, '').replace(/([.!?]["”'’]?|["”])\s*[—–-]\s*[A-Z][^.!?]{2,60}$/, '$1').trim();
+  return [t, bold];
 }
 /** The quotes on a page, or only those under this book's heading when the page is about a series or an author. */
 function pickQuotes(html, b, whole, all) {
-  const doc = new DOMParser().parseFromString(html, 'text/html'), root = $('.mw-parser-output', doc) || doc.body, out = [], intro = root.querySelector('p')?.textContent || '';
-  if (whole && (/\b(film|movie|television|tv series|video game)\b/i.test(intro.slice(0, 300)) || !bare(root.textContent).includes(surname(b)))) return [];
-  let on = whole, deep = 0;
-  for (const el of root.children) {
-    const h = el.matches('h2,h3,h4') ? el : el.matches('.mw-heading') ? $('h2,h3,h4', el) : null;
-    if (h) {
-      const level = Number(h.tagName[1]), t = bare(h.textContent.replace(/\[.*?\]/g, '')), other = /^(about|quotes about|external|see also|references|cast|taglines|misattributed|disputed|sources?)\b/.test(t);
-      if (whole) { if (level <= deep || !deep) { on = !other; deep = other ? level : 0; } }
-      else if (t === bare(b.title) || t.length > 8 && bare(b.title).endsWith(' ' + t) || bare(b.title).length > 8 && t.endsWith(' ' + bare(b.title))) { on = true; deep = level; } else if (on && level <= deep) on = false;
-    } else if (on && el.matches('ul,dl')) for (const li of el.children) {
-      const c = li.cloneNode(true); c.querySelectorAll('ul,dl,ol,sup,style').forEach((x) => x.remove());
-      const t = c.textContent.replace(/\s+/g, ' ').trim().replace(/^[A-Z][\w .'’]{1,28}:\s+/, '');
-      const bold = [...c.querySelectorAll('b,strong')].reduce((n, x) => n + x.textContent.length, 0) > t.length / 2; // editors put the best-known lines in bold
-      if (t.length >= 30 && t.length <= 240 && !/https?:|ISBN/.test(t) && !out.some((x) => x[1] === t)) out.push([wise(t) + (bold ? 3 : 0), t]);
+  const doc = new DOMParser().parseFromString(html, 'text/html'), root = $('.mw-parser-output', doc) || doc.body, out = [], me = bare(b.title);
+  const parts = [...root.querySelectorAll('h2,h3,h4,p,ul,dl')].filter((el) => !el.parentElement.closest('ul,ol,dl,table,nav,.toc,#toc,.navbox'));
+  const hit = (t, x) => t === x || t.length > 8 && x.endsWith(' ' + t) || x.length > 8 && t.endsWith(' ' + x), title = (h) => bare(h.textContent.replace(/\[.*?\]/g, ''));
+  if (whole) {
+    // the page has to say it is a book by this author: many titles are also a subject, a film or a game
+    const first = parts.findIndex((el) => !el.matches('p')), intro = bare(parts.slice(0, first < 0 ? undefined : first).map((el) => el.textContent).join(' ')).slice(0, 600);
+    const at = (r) => { const n = intro.search(r); return n < 0 ? 1e4 : n; };
+    if (!hasWords(intro, surname(b)) || at(/\b(film|movie|television|tv|video game|musical)\b/) < at(/\b(novels?|novella|books?|story|stories|play|series of|collection|trilogy|memoir|diary|poems?|comics?)\b/)) return [];
+    // a page with a heading for another book of the series is about them all
+    const others = b.series ? books().filter((x) => x.series === b.series && bare(x.title) !== me).map((x) => bare(x.title)) : [];
+    if (parts.some((el) => el.matches('h2,h3,h4') && others.includes(title(el)))) whole = false;
+  }
+  let on = whole, deep = 0, off = 0;
+  for (const el of parts) {
+    if (el.matches('h2,h3,h4')) {
+      const level = Number(el.tagName[1]), t = title(el);
+      if (off && level <= off) off = 0;
+      if (!off && /^(about|quot\w+ about|external|see also|references|notes|cast|taglines|misattributed|disputed|sources?|reviews?|criticism|praise|commentary|reception|adaptations?|films?|others on)\b/.test(t) && t !== me) off = level;
+      if (!whole) { if (hit(t, me)) { on = true; deep = level; } else if (on && level <= deep) on = false; }
+    } else if (on && !off && el.matches('ul,dl')) for (const li of el.children) {
+      const [t, bold] = lineOf(li);
+      if (t.length >= 30 && t.length <= (all ? 500 : 240) && !/https?:|ISBN/.test(t) && !out.some((x) => x[1] === t)) out.push([wise(t) + (bold ? 3 : 0), t]);
     }
   }
   // only the famous and the wise, best first
@@ -892,7 +917,7 @@ function pickQuotes(html, b, whole, all) {
 const clean = (t) => String(t).replace(/\(.*?\)/g, ' ').replace(/[#<>[\]|{}]/g, ' ').replace(/\s+/g, ' ').trim();
 const placesFor = (b) => [[clean(b.title), true], [clean(b.series), false], [writer(b), false]].filter(([x]) => x);
 /** A title can lead to a page about the whole series. Then only the lines under the book's own heading are from that book. */
-const about = (page, title) => bare(page).includes(bare(title));
+const about = (page, title) => hasWords(bare(page), bare(title));
 const wikiText = async (t) => (await wiki('action=parse&prop=text&page=' + encodeURIComponent(t))).parse?.text || '';
 /** Which of these names (fifty at most) have a page, and what the page is called. */
 async function wikiPages(names) {
@@ -905,10 +930,10 @@ async function moreQuotes(b) {
   page('<div class="job unsure" role="status"><span>Looking in Wikiquote…</span><div class="fill"><i></i></div></div>'); el.showModal();
   const here = el.firstChild, open = () => el.open && el.firstChild === here; // she may have closed it, or opened something else
   try {
-    const real = new Map(await wikiPages([...new Set(placesFor(b).map(([x]) => x))])), out = [], have = new Set(quotesOf(b.id).map((q) => plain(q.text)));
+    const real = new Map(await wikiPages([...new Set(placesFor(b).map(([x]) => x))])), out = [], have = new Set(quotesOf(b.id).map((q) => bare(q.text)));
     for (const [x, whole] of placesFor(b)) if (real.has(x) && open()) out.push(...pickQuotes(await wikiText(real.get(x)), b, whole && about(real.get(x), x), true));
     if (!open()) return;
-    const l = [...new Set(out)].filter((t) => !have.has(plain(t))).slice(0, 80);
+    const l = [...new Set(out)].filter((t) => !have.has(bare(t))).slice(0, 80);
     page(l.length ? `<p>${l.length} ${l.length === 1 ? 'line' : 'lines'}, the best known and wisest first. Add as many as you like.</p><ul class="desk">${l.map((t) => `<li><p>${marks(t)}</p><button type="button" data-do="takequote" data-v="${esc(b.id)}" data-text="${esc(t)}">${icon('plus')}Add</button></li>`).join('')}</ul>` : `<p>Wikiquote has ${have.size ? 'no more lines' : 'no lines'} from this book. You can still type in your own with "Add a quote".</p>`);
   } catch (x) { if (open()) page(`<p class="error" role="alert">${/^Wikiquote/.test(x.message) ? esc(x.message) : 'Wikiquote could not be reached.'} Try again in a few minutes.</p>`); }
 }
@@ -917,7 +942,9 @@ async function seekQuotes() {
   const me = quest = { on: true, t0: Date.now(), note: 'Asking Wikiquote which books it knows…', got: 0 }, show = () => { if (route().view === 'dad' && !typing()) draw(); else showJobs(); };
   show();
   try {
-    const taken = new Set([...db.Quotes.values()].filter((q) => kept_(q) || found_(q)).map((q) => plain(q.text))), seen = new Set(), l = books().filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
+    const taken = new Set([...db.Quotes.values()].filter((q) => q.text && (q.state === 'hers' || q.state === 'yes')).map((q) => bare(q.text))), stands = new Set(), seen = new Set();
+    // of two copies, the one she has read comes first, or its quotes would wait for the other
+    const l = books().sort((a, b) => isRead(b) - isRead(a)).filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
     const names = [...new Set(l.flatMap((b) => [clean(b.title), b.series && clean(b.series), writer(b)]).filter(Boolean))], real = new Map(), pages = new Map();
     for (let n = 0; n < names.length && me.on; n += 50) {
       for (const [x, t] of await wikiPages(names.slice(n, n + 50))) real.set(x, t);
@@ -929,11 +956,18 @@ async function seekQuotes() {
       me.n = n; me.of = some.length; me.note = `Looking for ${b.title}…`; show();
       let found = [];
       for (const [x, whole] of placesFor(b)) if (!found.length && real.has(x)) found = pickQuotes(await read(real.get(x)), b, whole && about(real.get(x), x));
-      for (const t of found) { const id = mix(b.id + t).toString(36); if (taken.has(plain(t)) || db.Quotes.has('m' + id) || db.Quotes.get('k' + id)?.state === 'no') continue; taken.add(plain(t)); write('Quotes', 'm' + id, { book_id: b.id, text: t, state: 'wait', added: today(), src: 'Wikiquote' }, true); me.got++; }
+      for (const t of found) {
+        const h = mix(b.id + t).toString(36), id = 'm' + h, was = db.Quotes.get(id)?.state;
+        if (taken.has(bare(t)) || was === 'no' || was === 'yes' || db.Quotes.get('k' + h)?.state === 'no') continue;
+        taken.add(bare(t)); stands.add(id);
+        if (was !== 'wait') { write('Quotes', id, { book_id: b.id, text: t, state: 'wait', added: today(), src: 'Wikiquote' }, true); me.got++; }
+      }
       if (found.length) save();
     }
+    // after a full search, whatever an earlier one put in and this one would not is taken out
+    if (me.on) for (const q of db.Quotes.values()) if (found_(q) && !stands.has(q.id)) write('Quotes', q.id, { state: 'old' }, true);
     me.note = `${me.on ? 'Done' : 'Stopped'}. ${me.got ? `${me.got} new ${me.got === 1 ? 'quote' : 'quotes'} found.` : 'Nothing new was found.'}`;
-  } catch (x) { me.note = `${/^Wikiquote/.test(x.message) ? x.message : 'Wikiquote could not be reached.'} ${me.got ? 'What was found is below. ' : ''}Try again in a few minutes.`; }
+  } catch (x) { me.note = `${/^Wikiquote/.test(x.message) ? x.message : 'Wikiquote could not be reached.'} ${me.got ? 'What was found is saved. ' : ''}Try again in a few minutes.`; }
   me.on = false; save(); syncSoon(); show();
 }
 function quoteDesk() {
@@ -1318,7 +1352,7 @@ const DO = {
   seek: () => { if (quest?.on) quest.on = false; else seekQuotes(); },
   collect: () => { if (dig?.on) { dig.on = false; dig.note = 'Stopped. Press the button again to carry on.'; draw(); } else collect(); },
   day: (v) => markDay(v), allstamps: () => { everyStamp = !everyStamp; draw(); }, endparty: () => $('#party').close(), toparty: () => { $('#party').close(); go('trophies'); scrollTo(0, 0); }, mistake: () => { $('#party').close(); DO.undo(); },
-  open: (v) => go(`${route().view}/${encodeURIComponent(v)}`), close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
+  open: (v) => { if (pulled?.el.dataset.v === v && !still.matches) carry = pulled; go(`${route().view}/${encodeURIComponent(v)}`); }, close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
   add: () => go('add'), cancel: () => { if (editing) { editing = null; draw(); } else go('shelves'); }, edit: () => { editing = route().id; draw(); $('#card').scrollTop = 0; $('#edit input').focus(); },
   undo: () => {
     const u = undos.pop();
@@ -1421,20 +1455,30 @@ function pullOut(el, touch) {
   const b = db?.Books.get(el.dataset.v);
   if (!b || pulled?.el === el) return;
   putBack(true);
-  const r = el.getBoundingClientRect(), H = Math.min(340, innerHeight * .44), W = H * .67, k = r.height / H, w = r.width / k, box = $('#pull'), clone = el.cloneNode(true);
+  const r = el.getBoundingClientRect(), H = Math.min(340, innerHeight * .44), W = H * .67, k = r.height / H, w = r.width / k, box = $('#pull'), clone = el.cloneNode(true); box.classList.remove('over');
   clone.removeAttribute('data-k'); clone.removeAttribute('data-do'); clone.style.cssText += `;width:${r.width}px;height:${r.height}px;max-width:none;transform:scale(${1 / k});transform-origin:0 0;margin:0`;
   box.innerHTML = `<div class="tome" style="width:${W}px;height:${H}px;transform-origin:0 50% ${-w / 2}px"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</div><div class="edge" style="width:${w}px;transform:translateZ(${-w}px) rotateY(-90deg)" aria-hidden="true"></div></div>`;
   const tome = box.firstElementChild; $('.edge', tome).append(clone); box.hidden = false;
   if (touch) { tome.classList.add('held'); tome.dataset.do = 'open'; tome.dataset.v = b.id; }
   const at = (x, y, deg, s) => ({ transform: `translate3d(${x}px,${y}px,0) perspective(1500px) rotateY(${deg}deg) scale(${s})` });
   const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2 - H / 2, x1 = Math.max(24, Math.min(innerWidth - W - 24, x0 - W / 2)), y1 = Math.max(12, r.top + r.height * .42 - H);
-  pulled = { el, tome, from: at(x0, y0, 90, k), up: at(x0, y0 - r.height * .42, 90, k * 1.04), to: at(x1, y1, 16, 1) };
+  pulled = { el, tome, w, W, H, from: at(x0, y0, 90, k), up: at(x0, y0 - r.height * .42, 90, k * 1.04), to: at(x1, y1, 16, 1) };
   tome.style.transform = pulled.to.transform; el.classList.add('out'); lastPull = performance.now();
   move(tome, [pulled.from, { ...pulled.up, offset: .36, easing: 'cubic-bezier(.3,.6,.2,1)' }, pulled.to], { duration: 640, easing: 'cubic-bezier(.3,0,.4,1)' });
+}
+let carry = null; // the pulled book that is about to become its own page
+/** The cover in her hand travels to its place on the book's page and becomes the cover there. */
+function land({ tome, w, W, H }, spot) {
+  if (!spot) return tome.remove();
+  const r = spot.getBoundingClientRect(), k = 1 - w / 3000; // the front stands half a spine nearer to the eye
+  $('#pull').classList.add('over'); tome.classList.remove('held'); spot.style.opacity = 0;
+  const a = move(tome, [{ transform: getComputedStyle(tome).transform }, { transform: `translate3d(${r.left}px,${r.top + r.height / 2 - H / 2}px,0) perspective(1500px) rotateY(0deg) scale(${r.width / W * k},${r.height / H * k})` }], { duration: 460, easing: 'cubic-bezier(.3,.7,.2,1)', fill: 'forwards' });
+  a.onfinish = () => { spot.style.opacity = ''; const f = move(tome, [{ opacity: 1 }, { opacity: 0 }], { duration: 140, fill: 'forwards' }); f.onfinish = () => tome.remove(); };
 }
 function putBack(now) {
   clearTimeout(resting);
   if (!pulled) return;
+  if (carry === pulled) { pulled.el.classList.remove('out'); pulled = null; lastPull = performance.now(); return; }
   const { el, tome, from, up } = pulled, done = () => { tome.remove(); el.classList.remove('out'); };
   pulled = null; lastPull = performance.now(); tome.classList.remove('held');
   const a = !now && move(tome, [{ transform: getComputedStyle(tome).transform }, { ...up, offset: .6 }, from], { duration: 300, easing: 'cubic-bezier(.4,0,.6,1)', fill: 'forwards' });
@@ -1481,6 +1525,21 @@ document.addEventListener('pointerup', () => {
 });
 document.addEventListener('pointercancel', () => { if (lift) lift.el.style.transform = ''; lift = null; });
 document.addEventListener('scroll', () => { if (pulled) putBack(); }, true);
+/* A swipe down pushes the book back in. It follows the finger, and springs up again if she changes her mind. */
+let push = null;
+document.addEventListener('pointerdown', (e) => { push = e.isPrimary && pulled && e.target.closest?.('.tome.held') ? { y: e.clientY, d: 0 } : null; });
+document.addEventListener('pointermove', (e) => {
+  if (!push || !pulled) return;
+  const d = e.clientY - push.y; push.d = d;
+  pulled.tome.getAnimations().forEach((a) => a.cancel());
+  pulled.tome.style.transform = `translateY(${d > 0 ? d : d * .2}px) ${pulled.to.transform}`;
+});
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => {
+  const d = push?.d; push = null;
+  if (!d || !pulled) return;
+  if (d > 40) { putBack(); navigator.vibrate?.(8); return; }
+  const was = pulled.tome.style.transform; pulled.tome.style.transform = pulled.to.transform; move(pulled.tome, [{ transform: was }, {}]);
+});
 /* Hold to confirm, for the one thing that changes every device at once. A keyboard press counts as it is. */
 let sureT;
 const unhold = () => { clearTimeout(sureT); $('.holdit.on')?.classList.remove('on'); };
