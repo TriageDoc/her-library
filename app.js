@@ -89,7 +89,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Badges: ['name', 'kind', 'got', 'book'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -245,7 +245,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -269,6 +269,9 @@ function draw() {
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'covers') $('#main').innerHTML = covers();
+  else if (r.view === 'next') $('#main').innerHTML = nextRead();
+  else if (r.view === 'wishlist') $('#main').innerHTML = wishlist();
+  else if (r.view === 'quotes') $('#main').innerHTML = quotes();
   else if (r.view === 'trophies') $('#main').innerHTML = trophies();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
   else if (r.view === 'add') { if (!$('#edit')) $('#main').innerHTML = `<div class="panel">${form(null)}</div>`; }
@@ -327,7 +330,7 @@ function shelves() {
   const hits = (c, r) => on ? books().filter((b) => fits(b) && String(b.shelf).startsWith(c) && (!r || b.shelf.endsWith(r))).length : 0;
   const tag = (w, n) => on ? `${w} (${n})` : w, row = back ? 'B' : 'F', show = wide.matches ? CASES : [cab], rows = (r) => show.reduce((n, c) => n + hits(c, r), 0), every = books();
   const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 11 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}" title="${esc(b.title)}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
-  const tip = store.get('tip') ? '' : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
+  const tip = store.get('tip') ? quoteStrip() : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
   return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
 <div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="wall"></i><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><i class="shine"></i><div class="rail" aria-hidden="true" hidden><i></i><b></b></div></div>`; }).join('')}</div></div>`).join('')}</div>
 <p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span><span><i class="l"></i>Read 3 times or more</span></div></section>`;
@@ -418,6 +421,7 @@ ${b.blurb ? `<details class="blurb"><summary>What it's about</summary><p>${esc(b
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
 <h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
 <h3>How often?</h3>${readLog(b)}
+<h3>Quotes</h3>${quotesOf(b.id).map((q) => quoteBlock(q)).join('')}<button type="button" data-k="addquote" data-do="addquote" data-v="${esc(b.id)}">${icon('plus')}Add a quote</button>
 <h3>Tags</h3><div class="row">${ts.map((t) => `<button type="button" class="chip" data-k="t-${esc(t)}" data-do="tagfind" data-v="${esc(t)}" title="Show every book with this tag">${esc(t)}</button>`).join('')}<button type="button" class="plain" data-k="edittags" data-do="edittags" aria-expanded="${editTags}">${editTags ? 'Done' : ts.length ? 'Change tags' : 'Add tags'}</button></div>
 ${editTags ? `<div>${Object.entries(all).map(([g, l]) => `<p class="soft" style="margin:12px 0 4px">${g}</p><div class="row">${l.map((t) => `<button type="button" class="chip" data-k="e-${esc(t)}" data-do="tag" data-v="${esc(t)}" ${press(ts.includes(t))}>${esc(t)}</button>`).join('')}</div>`).join('')}<form id="newtag" class="row"><input name="tag" maxlength="24" required aria-label="A tag of your own" placeholder="A tag of your own" style="flex:1;width:auto"><button>Add</button></form></div>` : ''}
 <h3>Where it lives</h3><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}. ${esc(b.genre || '')}. ${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Its number comes from the sheet'}.</p>
@@ -425,7 +429,7 @@ ${facts(b)}
 <h3>Something wrong?</h3><button type="button" data-do="edit">Change the details</button>`;
 }
 function form(b) {
-  const x = b || { genre: 'Fantasy', state: 'Unread', shelf: '' };
+  const x = b || { genre: 'Fantasy', state: 'Unread', shelf: '', title: arrived?.title, author: arrived?.author };
   return `<form id="edit"><h2>${b ? 'Change the details' : 'Add a book'}</h2><label>Title<input name="title" required maxlength="200" value="${esc(x.title)}"></label><label>Author<input name="author" maxlength="200" value="${esc(x.author)}"></label>
 <label>Series<input name="series" list="serieslist" maxlength="120" value="${esc(x.series)}" placeholder="Leave empty if it has none"></label><datalist id="serieslist">${seriesNames().map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
 <div class="two"><label>Number in series<input name="num" type="number" min="0" step="any" value="${esc(x.num)}"></label><label>Shelf<select name="shelf">${options([['', 'No shelf yet'], ...shelfCodes().map((s) => [s, shortShelf(s)])], x.shelf || '')}</select></label></div>
@@ -581,6 +585,11 @@ const DOORS = {
   newauthor: ['New authors', 'feather', 'new author', [[1, 'Good Listener'], [3, 'Voice Finder'], [6, 'Author Scout'], [10, 'Story Collector'], [15, 'Friend of Authors'], [20, 'Voice Keeper'], [30, 'Patron of Pens']], 'Writers you had not read before'],
   newpath: ['Paths less travelled', 'compass', 'rare find', [[1, 'Side Stepper'], [3, 'Path Finder'], [6, 'Wild Wanderer'], [10, 'Brave Heart'], [15, 'Pioneer']], 'New books in genres you hardly ever read']
 };
+/** Rereading is its own kind of love, and it has always counted. */
+const FRIENDS = {
+  again: ['Rereads', 'g-return-arrow', [[1, 'Welcome Back'], [5, 'Familiar Face'], [15, 'Faithful Reader'], [30, 'True Friend'], [50, 'Heart Reader'], [75, 'Comfort Keeper'], [100, 'Forever Friend'], [150, 'Keeper of Favourites'], [200, 'Old Soul'], [300, 'Legend of Return']], 'Every time you come back to a book'],
+  loved: ['Best friends', 'g-hearts', [[1, 'One True Love'], [5, 'Warm Heart'], [10, 'Loyal Heart'], [20, 'Big Heart'], [35, 'Golden Heart'], [50, 'Heart of the Library']], 'Books you have read three times or more']
+};
 const RARE = 10; // a genre is hardly ever read until she has read this many
 const doorMetal = (k) => 'l' + [0, 1, 2, 3, 4, 7, 5, 8, 11][k];
 const field = (g) => FIELDS[g] || g;
@@ -589,20 +598,22 @@ const step = (n, ladder) => ladder.findLastIndex(([at]) => n >= at);
 const isRead = (b) => state(b) === 'Read' || timesRead(b) > 0;
 /** Everything she has read, each different book once. Books passed on still count. */
 function tally() {
-  const logged = new Set([...db.Reads.values()].filter((r) => r.finished).map((r) => r.book_id)), seen = new Set(), read = [], genres = {}, worlds = {}, series = {}, begun = new Set(), doors = Object.fromEntries(Object.keys(DOORS).map((k) => [k, 0]));
+  const finished = {}; for (const r of db.Reads.values()) if (r.finished) finished[r.book_id] = (finished[r.book_id] || 0) + 1;
+  const logged = new Set(Object.keys(finished)), seen = new Set(), read = [], genres = {}, worlds = {}, series = {}, begun = new Set(), friends = { again: 0, loved: 0 }, doors = Object.fromEntries(Object.keys(DOORS).map((k) => [k, 0]));
   for (const b of db.Badges.values()) if (b.kind in doors) doors[b.kind]++;
   for (const b of db.Books.values()) {
     if (!b.title) continue;
     const done = state(b) === 'Read' || b.before > 0 || logged.has(b.id), key = plain(`${b.title}|${b.author}|${b.series}`);
     if (b.series) { const s = series[b.series] ||= { name: b.series, all: 0, read: 0, b }; s.all++; if (done) s.read++; }
     if (done || state(b) !== 'Unread') for (const x of ['b:' + b.id, 'b:' + key, 's:' + b.series, 'a:' + writer(b)]) begun.add(x);
+    if (done) { const n = (finished[b.id] || 0) + earlier(b, finished[b.id] || 0); if (n > 1) friends.again += n - 1; if (n > 2) friends.loved++; }
     if (!done || seen.has(key)) continue;
     seen.add(key); read.push(b);
     // Rick Riordan's novels are filed as fantasy, and are all about the gods
     for (const g of new Set([b.genre, ...(/Riordan/.test(b.author) ? ['Myth and epic'] : [])])) if (GENRES[g]) genres[g] = (genres[g] || 0) + 1;
     for (const w in WORLDS) if (inWorld(b, WORLDS[w])) worlds[w] = (worlds[w] || 0) + 1;
   }
-  return { n: read.length, read, genres, worlds, series, begun, doors, done: Object.values(series).filter((s) => s.all > 1 && s.read === s.all).map((s) => s.name) };
+  return { n: read.length, read, genres, worlds, series, begun, doors, friends, done: Object.values(series).filter((s) => s.all > 1 && s.read === s.all).map((s) => s.name) };
 }
 /** The doors opened by starting this book, given how things stood before. */
 function doorRows(b, before) {
@@ -641,7 +652,7 @@ function found() {
 }
 /** The founder's welcome, once on each device. */
 function greet() {
-  if (store.get('founded') || !db?.Badges.get('founder')?.kind || typing() || $('#party').open || route().view === 'dad') return;
+  if (store.get('founded') || !db?.Badges.get('founder')?.kind || typing() || $('#party').open || $('#quoting').open || route().view === 'dad') return;
   store.set('founded', true); setTimeout(foundersParty, 500);
 }
 
@@ -669,7 +680,7 @@ const tint = (b) => COLOURS[lookOf(b).colour ?? [...String(b.series || b.title)]
 const seal = (kind, sym, g) => `<span class="seal ${kind}"${g ? ` style="--g:${g}"` : ''} aria-hidden="true"><i></i>${icon(sym)}</span>`;
 /** A series may have a symbol of its own on its badge and stamps. The spines keep the one that tells the kind of story. */
 const crest = (b) => { const own = b.series && seriesRow(b.series)?.badge; return PICS2.has(own) ? 'g-' + own : symbol(b); };
-const stamp = (b) => `<span class="stamp" style="--g:${tint(b)}" aria-hidden="true">${icon(crest(b))}<b>${esc(b.num ?? '')}</b></span>`;
+const stamp = (b) => `<span class="stamp" style="--g:${tint(b)}" aria-hidden="true">${icon(crest(b))}<b>${esc(b.num ?? '')}</b>${timesRead(b) > 1 ? `<em>×${timesRead(b)}</em>` : ''}</span>`;
 const fill = (from, to, of) => `<div class="fill"><i style="width:${Math.min(100, to / of * 100)}%" data-from="${Math.min(100, from / of * 100)}"></i></div>`;
 const more = (n) => count(n).replace(' ', ' more ');
 /** The next rung of a ladder, for a meter: where she is and what it takes. */
@@ -695,6 +706,7 @@ function trophies() {
 <div class="week" role="group" aria-label="The last seven days">${week.map((d) => `<button type="button" data-k="day-${d}" data-do="day" data-v="${d}" ${press(days.has(d))} aria-label="${niceDate(d)}, ${days.has(d) ? 'read' : 'not marked'}"><span>${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2)}</span>${icon('flame')}</button>`).join('')}</div><p class="soft small">Forgot to tap? Tap the day you read. One missed day a week never breaks a streak.</p></div></div>
 ${near.length ? `<h2>Within reach</h2><div class="near">${near.map((x) => `<button type="button" ${x.go} data-k="near-${esc(x.name)}">${x.art}<span><strong>${esc(x.name)}</strong>${fill(x.now, x.now, x.of)}<small>${x.say || more(x.left)}</small></span></button>`).join('')}</div>` : ''}
 <h2>New doors</h2><p class="soft">For starting something you have never tried. Not for you after all? Stop whenever you like, the badge stays.${waiting ? ` <button type="button" class="plain" data-k="fresh" data-do="fresh" data-v="newseries">See the ${waiting} series you haven't started</button>` : ''}</p><ul class="shields doors">${doors.map(([k, d, x]) => { const l = step(x, d[3]), z = goal(x, d[3]); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`arch ${doorMetal(l + 1)}`, d[1])}<div><strong>${l < 0 ? d[0] : d[3][l][1]}</strong><p>${l < 0 ? d[4] : d[0]}</p><div class="pips" aria-hidden="true">${d[3].map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${x} so far, the top title`}</small></div></li>`; }).join('')}</ul>
+<h2>Old friends</h2><p class="soft">For the books you go back to, again and again.</p><ul class="shields doors">${Object.entries(FRIENDS).map(([k, d]) => { const x = t.friends[k], l = step(x, d[2]), z = goal(x, d[2]); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`petal ${metal(l + 1)}`, d[1])}<div><strong>${l < 0 ? d[0] : d[2][l][1]}</strong><p>${l < 0 ? d[3] : d[0]}</p><div class="pips" aria-hidden="true">${d[2].map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${x} so far, the top title`}</small></div></li>`; }).join('')}</ul>
 <h2>Worlds</h2><p class="soft">Every world has its own titles to rise through.</p><ul class="shields worlds">${worlds.map(([w, x]) => { const l = step(x, titles(w)), z = goal(x, titles(w)); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))}<div><strong>${l < 0 ? 'Not started' : titles(w)[l][1]}</strong><p>${w}</p><div class="pips" aria-hidden="true">${RUNGS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read, the top title`}</small></div></li>`; }).join('')}</ul>
 <h2>Genre badges</h2><ul class="shields">${fields.map(([g, x]) => { const l = step(x, LEVELS), z = goal(x, LEVELS); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`shield ${metal(l + 1)}`, GENRES[g])}<div><strong>${field(g)}</strong><p>${l < 0 ? 'Not started' : LEVELS[l][1]}</p><div class="pips" aria-hidden="true">${LEVELS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read`}</small></div></li>`; }).join('')}</ul>
 <h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li>${seal(`coin ${b.kind}`, crest(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
@@ -719,13 +731,14 @@ function celebrate(before, rows) {
   const news = rows.filter(([t, , x]) => t === 'Badges' && x.kind in DOORS).map(([, , x]) => x), first = news[0] && db.Books.get(news[0].book);
   for (const x of news) if (x.kind === 'newseries' || x.kind === 'newauthor' || x.kind === 'newpath') { prizes.push(seal('arch l3', x.kind === 'newseries' ? crest(first) : DOORS[x.kind][1], tint(first))); lines.push(x.kind === 'newseries' ? `A new door opens: ${x.name}` : x.kind === 'newauthor' ? `First time reading ${x.name}` : `A path less travelled: ${x.name}`); }
   for (const k in DOORS) { const l = step(now.doors[k], DOORS[k][3]); if (l > step(before.doors[k], DOORS[k][3])) { prizes.push(seal(`arch ${doorMetal(l + 1)}`, DOORS[k][1])); lines.push(`${DOORS[k][0]}: you are now ${DOORS[k][3][l][1]}`); } }
+  for (const k in FRIENDS) { const l = step(now.friends[k], FRIENDS[k][2]); if (l > step(before.friends[k], FRIENDS[k][2])) { prizes.push(seal(`petal ${metal(l + 1)}`, FRIENDS[k][1])); lines.push(`${FRIENDS[k][0]}: you are now ${FRIENDS[k][2][l][1]}`); } }
   for (const [t, , x] of rows) if (t === 'Badges' && x.kind === 'earned') { const s = now.series[x.name].b; prizes.push(seal('coin earned', crest(s), tint(s))); lines.push(`You finished all of ${x.name}`); }
   for (const g in now.genres) { const l = step(now.genres[g], LEVELS); if (l > step(before.genres[g] || 0, LEVELS)) { prizes.push(seal(`shield ${metal(l + 1)}`, GENRES[g])); lines.push(`${LEVELS[l][1]} in ${field(g)}`); } }
   for (const w in now.worlds) { const l = step(now.worlds[w], RUNGS.map((x) => [x])); if (l > step(before.worlds[w] || 0, RUNGS.map((x) => [x]))) { prizes.push(seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))); lines.push(`${w}: you are now ${WORLDS[w][3][l]}`); } }
   if (!b && !prizes.length) return; // ticking off an old book is not an event
   if (b) prizes.push(stamp(b));
   const s = b?.series && now.series[b.series], after = b && nextOf(b), n = after && !isRead(after) ? after : null;
-  party(lines.shift() || 'Another one finished!', prizes, `${lines.slice(0, 5).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
+  party(lines.shift() || (b && timesRead(b) > 1 ? 'Lovely to see you again' : 'Another one finished!'), prizes, `${lines.slice(0, 5).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
 ${!b && first ? `<p class="soft">See how you like ${esc(first.title)}. The badge is yours either way.</p>` : ''}${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up && b ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}`, true);
 }
 function foundersParty() {
@@ -746,6 +759,165 @@ function facts(b) {
   const stars = star('Apple Books', b.stars_apple, b.votes_apple) + star('Open Library', b.stars_open, b.votes_open);
   return !l.length && !stars && !b.isbn ? '' : `<h3>About the book</h3>${l.length ? `<p>${esc(l.join('. '))}.</p>` : ''}${b.isbn ? `<p class="soft">ISBN ${esc(b.isbn)}. Your copy may be another printing.</p>` : ''}${stars ? b.rating != null ? `<p style="margin-top:8px">What other readers gave it</p><ul class="stars">${stars}</ul>` : '<p class="soft">Give your own Overall score to see what other readers thought.</p>' : ''}`;
 }
+/* ---------- quotes: her own, and famous ones that wait for Dad ---------- */
+const kept_ = (q) => q.text && (q.state === 'hers' || q.state === 'yes');
+const quotesOf = (id) => [...db.Quotes.values()].filter((q) => q.book_id === id && kept_(q));
+const waiting = () => [...db.Quotes.values()].filter((q) => q.state === 'wait' && q.text && db.Books.has(q.book_id));
+const marks = (t) => `“${esc(String(t).replace(/^["“]+|["”]+$/g, ''))}”`;
+const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>Page ${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button></figcaption></figure>`; };
+/** The same quote all day, another one tomorrow. */
+function todaysQuote() { const l = [...db.Quotes.values()].filter((q) => kept_(q) && String(q.text).length < 260).sort((a, b) => a.id < b.id ? -1 : 1), n = [...today()].reduce((n, c) => (n * 33 + c.charCodeAt(0)) % 100003, 7); return l[n % l.length]; }
+function quoteStrip() {
+  const q = store.get('quoteoff') === today() ? null : todaysQuote(), b = q && db.Books.get(q.book_id);
+  return q ? `<div class="tip today-quote"><p>${marks(q.text)} ${b ? `<span class="soft">${esc(b.title)}</span>` : ''}</p><button type="button" class="round" data-k="quoteoff" data-do="quoteoff" aria-label="Put today's quote away">${icon('x')}</button></div>` : '';
+}
+function quotes() {
+  const l = [...db.Quotes.values()].filter(kept_).sort((a, b) => String(b.added).localeCompare(String(a.added)) || (a.id < b.id ? 1 : -1));
+  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div>${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
+}
+/** The form sits outside the page, so a sync can never wipe what she is typing. */
+function askQuote(b, q) {
+  const el = $('#quoting');
+  el.innerHTML = `<form id="quoteform" data-id="${esc(q?.id)}"><h2 id="quotingname">${q ? 'Change this quote' : 'Add a quote'}</h2>${b ? `<p class="soft">${esc(b.title)}</p><input type="hidden" name="book" value="${esc(b.id)}">` : `<label>Which book?<input name="title" list="booktitles" required autocomplete="off" placeholder="Start typing the title"></label><datalist id="booktitles">${books().map((x) => `<option value="${esc(x.title)}">${esc(x.author)}</option>`).join('')}</datalist>`}
+<label>The words<textarea name="text" rows="5" maxlength="1500" required placeholder="A line or a whole passage">${esc(q?.text)}</textarea></label><label>Page, if you know it<input name="page" inputmode="numeric" maxlength="12" value="${esc(q?.page)}"></label><label>Why you like it<input name="why" maxlength="200" value="${esc(q?.why)}"></label><p class="error" role="alert"></p>
+<div class="row"><button class="main">Save</button><button type="button" data-do="endquote">Cancel</button>${q ? `<button type="button" class="plain" data-do="dropquote" data-v="${esc(q.id)}">Remove</button>` : ''}</div></form>`;
+  el.showModal(); $(b ? 'textarea' : 'input', el).focus();
+}
+function saveQuote(t, d) {
+  const b = d.book ? db.Books.get(d.book) : books().find((x) => plain(x.title) === plain(d.title));
+  if (!b) { $('.error', t).textContent = 'Pick a book from the list.'; return; }
+  if (!d.text) return;
+  const id = t.dataset.id, fields = { text: d.text, page: d.page || null, why: d.why || null };
+  change('Quotes', id || 'q' + crypto.randomUUID(), id ? fields : { book_id: b.id, ...fields, state: 'hers', added: today() }, id ? 'Quote changed.' : undefined);
+  if (!id) say('On your quote wall.');
+  $('#quoting').close();
+}
+/** Wikiquote, asked politely: which pages exist first, fifty at a time, and then only those. */
+async function wiki(q) {
+  await turn('wiki', 1000);
+  const r = await fetch('https://en.wikiquote.org/w/api.php?format=json&formatversion=2&origin=*&redirects=1&' + q);
+  if (!r.ok) throw new Error(`Wikiquote answered ${r.status}.`);
+  return r.json();
+}
+/** The quotes on a page, or only those under this book's heading when the page is about a series or an author. */
+function pickQuotes(html, b, whole) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'), root = $('.mw-parser-output', doc) || doc.body, out = [], intro = root.querySelector('p')?.textContent || '';
+  if (whole && (/\b(film|movie|television|tv series|video game)\b/i.test(intro.slice(0, 300)) || !bare(root.textContent).includes(surname(b)))) return [];
+  let on = whole, deep = 0;
+  for (const el of root.children) {
+    const h = el.matches('h2,h3,h4') ? el : el.matches('.mw-heading') ? $('h2,h3,h4', el) : null;
+    if (h) {
+      const level = Number(h.tagName[1]), t = bare(h.textContent.replace(/\[.*?\]/g, '')), other = /^(about|quotes about|external|see also|references|cast|taglines|misattributed|disputed|sources?)\b/.test(t);
+      if (whole) { if (level <= deep || !deep) { on = !other; deep = other ? level : 0; } }
+      else if (t === bare(b.title) || t.length > 8 && bare(b.title).endsWith(' ' + t)) { on = true; deep = level; } else if (on && level <= deep) on = false;
+    } else if (on && el.matches('ul')) for (const li of el.children) {
+      const c = li.cloneNode(true); c.querySelectorAll('ul,dl,ol,sup,style').forEach((x) => x.remove());
+      const t = c.textContent.replace(/\s+/g, ' ').trim();
+      if (t.length >= 30 && t.length <= 240 && !/https?:|ISBN/.test(t)) out.push(t);
+    }
+  }
+  // three from across the page, not just the opening
+  return out.length < 4 ? out : [0, 1, 2].map((i) => out[Math.floor((i + .5) * out.length / 3)]);
+}
+let quest = null;
+async function seekQuotes() {
+  const me = quest = { on: true, note: 'Asking Wikiquote which books it knows…', got: 0 }, show = () => { if (route().view === 'dad' && !typing()) draw(); };
+  show();
+  try {
+    const seen = new Set(), l = books().filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
+    const clean = (t) => String(t).replace(/\(.*?\)/g, ' ').replace(/[#<>[\]|{}]/g, ' ').replace(/\s+/g, ' ').trim(), names = [...new Set(l.flatMap((b) => [clean(b.title), b.series && clean(b.series), writer(b)]).filter(Boolean))], real = new Map(), pages = new Map();
+    for (let n = 0; n < names.length && me.on; n += 50) {
+      const a = (await wiki('action=query&titles=' + encodeURIComponent(names.slice(n, n + 50).join('|')))).query || {}, to = Object.fromEntries([...(a.normalized || []), ...(a.redirects || [])].map((x) => [x.from, x.to])), there = new Set((a.pages || []).filter((x) => !x.missing && !x.invalid).map((x) => x.title));
+      for (const x of names.slice(n, n + 50)) { let t = x; for (let i = 0; i < 3 && to[t]; i++) t = to[t]; if (there.has(t)) real.set(x, t); }
+    }
+    const read = async (t) => { if (!pages.has(t)) pages.set(t, (await wiki('action=parse&prop=text&page=' + encodeURIComponent(t))).parse?.text || ''); return pages.get(t); };
+    const some = l.filter((b) => real.has(clean(b.title)) || real.has(clean(b.series)) || real.has(writer(b)));
+    for (const [n, b] of some.entries()) {
+      if (!me.on) break;
+      me.note = `Looking for ${b.title} (${n + 1} of ${some.length})…`; show();
+      let found = [];
+      for (const [x, whole] of [[clean(b.title), true], [clean(b.series), false], [writer(b), false]]) if (!found.length && real.has(x)) found = pickQuotes(await read(real.get(x)), b, whole);
+      for (const t of found) { const id = 'w' + [...b.id + t].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261).toString(36); if (db.Quotes.has(id)) continue; write('Quotes', id, { book_id: b.id, text: t, state: 'wait', added: today(), src: 'Wikiquote' }, true); me.got++; }
+      if (found.length) save();
+    }
+    me.note = `${me.on ? 'Done' : 'Stopped'}. ${me.got ? `${me.got} new ${me.got === 1 ? 'quote waits' : 'quotes wait'} for you below.` : 'Nothing new was found.'}`;
+  } catch (x) { me.note = `${/^Wikiquote/.test(x.message) ? x.message : 'Wikiquote could not be reached.'} ${me.got ? 'What was found is below. ' : ''}Try again in a few minutes.`; }
+  me.on = false; save(); syncSoon(); show();
+}
+function quoteDesk() {
+  const l = waiting().sort((a, b) => a.book_id < b.book_id ? -1 : 1);
+  return `<h3>Famous quotes</h3><p>Looks in <a href="https://en.wikiquote.org" target="_blank" rel="noopener">Wikiquote</a> for up to three short quotes a book. She sees only the ones you keep, so nothing gives an ending away.</p>${quest?.note ? `<p role="status">${esc(quest.note)}</p>` : ''}<p><button type="button" data-k="seek" data-do="seek">${quest?.on ? 'Stop' : 'Look for quotes'}</button></p>${l.length ? `<p><strong>${l.length} waiting</strong></p><ul class="desk">${l.slice(0, 20).map((q) => `<li><p>${marks(q.text)}</p><p class="soft">${esc(db.Books.get(q.book_id).title)}</p><div class="row"><button type="button" class="main" data-k="qy-${esc(q.id)}" data-do="keepquote" data-v="${esc(q.id)}">Keep</button><button type="button" data-k="qn-${esc(q.id)}" data-do="skipquote" data-v="${esc(q.id)}">No</button></div></li>`).join('')}</ul>${l.length > 20 ? `<p class="soft">${l.length - 20} more after these.</p>` : ''}` : ''}`;
+}
+/* ---------- what to read next: my guess, bent towards what her own scores and rereads say ---------- */
+const sized = (b) => { const t = tagsOf(b); return b.pages ? b.pages <= 200 ? 'quick' : b.pages >= 400 ? 'big' : '' : t.includes('Quick read') ? 'quick' : t.includes('Big book') ? 'big' : ''; };
+const traits = (b) => [['s:' + b.series, b.series ? .6 : 0], ['a:' + writer(b), writer(b) ? .5 : 0], ['k:' + symbol(b), .25], ...tagsOf(b).map((t) => ['t:' + t, .15])];
+/** What each author, series, kind and tag does to her score, trusted more the more books say so. A book read three times is loved, rated or not. */
+function taste() {
+  const known = books().map((b) => [b, b.rating ?? (timesRead(b) > 2 ? 9 : null)]).filter(([, r]) => r != null), mean = known.reduce((n, [, r]) => n + r, 0) / (known.length || 1), sum = {};
+  for (const [b, r] of known) for (const [k] of traits(b)) { const x = sum[k] ||= [0, 0]; x[0] += r - mean; x[1]++; }
+  return { pull: Object.fromEntries(Object.entries(sum).map(([k, [d, n]]) => [k, d / (n + 3)])), loved: known.filter(([, r]) => r >= 8).map(([b]) => b) };
+}
+const suits = (b, t) => Math.max(0, Math.min(10, (b.guess ?? 6) + traits(b).reduce((n, [k, w]) => n + (t.pull[k] || 0) * w * 2, 0)));
+/** The loved book this one is most like, for the reason under it. */
+function likeness(b, t) {
+  const tags = tagsOf(b); let best = null, top = 1.5;
+  for (const x of t.loved) { if (x.series && x.series === b.series) continue; const n = tagsOf(x).filter((y) => tags.includes(y)).length + (symbol(x) === symbol(b) ? 1.2 : 0) + (writer(x) && writer(x) === writer(b) ? 2 : 0); if (n > top) { top = n; best = x; } }
+  return best;
+}
+let mood = { m: [], size: '', skip: 0 }; const notNow = new Set();
+function why(b, t, begun) {
+  if (begun) return `Next in ${b.series}`;
+  const x = likeness(b, t), best = METERS.map(([m, w]) => [val(b, m) ?? 0, w]).filter(([v]) => v >= 8).sort((a, c) => c[0] - a[0]).slice(0, 2).map(([, w]) => w.toLowerCase());
+  return x ? `If you loved ${x.series || x.title}` : best.length ? `Strong on ${best.join(' and ')}` : b.series ? 'A series to start' : 'On your shelves, waiting';
+}
+/** Unread books she could start today: of a series, only the next one. */
+function ready() {
+  const seen = new Set(books().filter((b) => b.series && state(b) === 'Reading').map((b) => b.series)), t = tally(), l = []; // what comes after today's book is already in the panel
+  for (const b of books()) {
+    if (state(b) !== 'Unread' || b.genre === 'Picture book' || b.fit && (b.fit < 2 || b.fit > 4) || notNow.has(b.id)) continue;
+    if (b.series && b.num != null) { if (seen.has(b.series)) continue; seen.add(b.series); const n = inOrder(b.series).find((x) => state(x) === 'Unread'); if (n && !notNow.has(n.id)) l.push([n, t.series[b.series].read > 0]); } else l.push([b, false]);
+  }
+  return l;
+}
+const bookTile = (b, says, extra = '') => `<li><button type="button" class="cover" style="${paint(b)}" data-k="nr-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</button><div><strong>${esc(b.title)}</strong><p class="soft">${esc(says)}</p>${extra}</div></li>`;
+function nextRead() {
+  const t = taste(), all = ready().map(([b, begun]) => ({ b, begun, n: suits(b, t) + mood.m.reduce((n, m) => n + ((val(b, m) ?? 0) - 5) * .8, 0) })).filter(({ b }) => mood.m.every((m) => (val(b, m) ?? 0) >= 6) && (!mood.size || sized(b) === mood.size)).sort((x, y) => y.n - x.n), at = all.length ? mood.skip % all.length : 0, three = all.slice(at, at + 3);
+  const chip = (k, v, w, on) => `<button type="button" class="chip" data-k="${k}-${v}" data-do="${k}" data-v="${v}" ${press(on)}>${w}</button>`;
+  const recent = (b) => finishes(b)[0]?.finished > dayBack(60), old = books().filter((b) => state(b) === 'Read' && b.genre !== 'Picture book' && !recent(b) && (b.rating >= 8 || timesRead(b) > 1)).sort((x, y) => (y.rating ?? 8) + timesRead(y) * .4 - (x.rating ?? 8) - timesRead(x) * .4);
+  const picks = old.filter((b, i) => !b.series || old.findIndex((x) => x.series === b.series) === i).filter((b, i, l) => l.slice(0, i).filter((x) => writer(x) && writer(x) === writer(b)).length < 3).slice(0, 8), going = ready().filter(([, begun]) => begun).map(([b]) => b).sort((x, y) => suits(y, t) - suits(x, t)).slice(0, 8);
+  const wish = [...db.Wishlist.values()].filter((w) => wished(w)).sort((x, y) => (y.want || 0) - (x.want || 0) || (y.match || 0) - (x.match || 0)).slice(0, 4);
+  return `<section class="nextread"><h2>What are you in the mood for?</h2><div class="row moods">${METERS.map(([m, w]) => chip('mood', m, w, mood.m.includes(m))).join('')}<span class="gap"></span>${chip('size', 'quick', 'Something quick', mood.size === 'quick')}${chip('size', 'big', 'A big one', mood.size === 'big')}</div>
+${three.length ? `<ul class="picks">${three.map(({ b, begun }) => bookTile(b, why(b, t, begun), `<p class="code">${esc(codeOf(b))}</p><div class="row"><button type="button" class="main" data-k="go-${esc(b.id)}" data-do="startbook" data-v="${esc(b.id)}">Start it</button><button type="button" class="plain" data-k="nn-${esc(b.id)}" data-do="notnow" data-v="${esc(b.id)}">Not now</button></div>`)).join('')}</ul>${all.length > 3 ? `<p><button type="button" data-k="more3" data-do="more3">Show me three others</button> <span class="soft">${all.length} could suit you</span></p>` : ''}` : `<p class="soft">Nothing unread fits all of that. Take one choice away.</p>`}
+${going.length ? `<h2>Carry on a series</h2><ul class="shelfy">${going.map((b) => bookTile(b, `${b.series}, book ${b.num}`)).join('')}</ul>` : ''}
+${picks.length ? `<h2>Old friends to visit again</h2><ul class="shelfy">${picks.map((b) => bookTile(b, timesRead(b) > 1 ? `Read ${times(timesRead(b))}` : `You gave it ${b.rating}`)).join('')}</ul>` : ''}
+${wish.length ? `<h2>From your wishlist</h2><ul class="wishes">${wish.map((w) => wishTile(w)).join('')}</ul><p><a href="#wishlist">See the whole wishlist</a></p>` : ''}</section>`;
+}
+/* ---------- the wishlist ---------- */
+const WISH = [['In cart', 'On the way'], ['Upcoming', 'Not out yet'], ['To buy', 'Wished for'], ['Later', 'For later']];
+const wished = (w) => w.title && WISH.some(([s]) => s === w.status);
+let wishGenre = '';
+function wishTile(w) {
+  const q = encodeURIComponent(`${w.title} ${w.author || ''}`), best = METERS.map(([m, x]) => [w[m] ?? 0, x]).filter(([v]) => v >= 8).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, x]) => x);
+  return `<li><button type="button" class="heart" data-k="want-${esc(w.id)}" data-do="want" data-v="${esc(w.id)}" ${press(w.want)} aria-label="${esc(w.title)}: ${w.want ? 'one you really want' : 'mark as one you really want'}">${icon('g-hearts')}</button><div><strong>${esc(w.title)}</strong><p class="soft">${esc([w.author, w.type === 'Series' ? 'a series' : ''].filter(Boolean).join(', '))}</p>${w.notes ? `<p>${esc(w.notes)}</p>` : ''}${best.length ? `<p class="bests">${best.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
+<details><summary>More</summary><div class="row"><select data-k="ws-${esc(w.id)}" data-wish="${esc(w.id)}" aria-label="Where ${esc(w.title)} stands">${options([...WISH.map(([s, x]) => [s, x]), ['Got it', 'It has arrived'], ['Dropped', 'Take it off']], w.status)}</select><a class="button" href="https://www.amazon.in/s?k=${q}&i=stripbooks" target="_blank" rel="noopener">Amazon</a><a class="button" href="https://www.goodreads.com/search?q=${q}" target="_blank" rel="noopener">Goodreads</a></div></details></div>${w.match ? `<span class="match" title="How well it should suit you">${esc(w.match)}</span>` : ''}</li>`;
+}
+function wishlist() {
+  const l = [...db.Wishlist.values()].filter(wished), hot = l.filter((w) => w.want);
+  const show = (m) => !wishGenre || (m[wishGenre] ?? 0) >= 8, part = (w, x) => x.length ? `<h2>${w} <small>${x.length}</small></h2><ul class="wishes">${x.sort((a, b) => (b.want || 0) - (a.want || 0) || (b.match || 0) - (a.match || 0) || a.title.localeCompare(b.title)).map(wishTile).join('')}</ul>` : '';
+  return `<section class="wishpage"><div class="tools"><h2>Wishlist <small>${count(l.length)}${hot.length ? `, ${hot.length} you really want` : ''}</small></h2><button type="button" class="main" data-k="addwish" data-do="addwish">${icon('plus')}Add a wish</button></div><div class="row">${METERS.map(([m, w]) => `<button type="button" class="chip" data-k="wg-${m}" data-do="wishmood" data-v="${m}" ${press(wishGenre === m)}>${w}</button>`).join('')}</div>
+${WISH.map(([s, w]) => part(w, l.filter((x) => x.status === s && show(x)))).join('') || '<p class="soft">Nothing here yet. Add the first book you would love to have.</p>'}</section>`;
+}
+function askWish() {
+  const el = $('#quoting');
+  el.innerHTML = `<form id="wishform"><h2 id="quotingname">Add a wish</h2><label>Title<input name="title" required maxlength="200"></label><label>Author, if you know<input name="author" maxlength="200"></label><label>Why you want it<input name="notes" maxlength="200"></label><label>When is it out?<select name="status">${options([['To buy', 'It is out already'], ['Upcoming', 'Not out yet']], 'To buy')}</select></label><div class="row"><button class="main">Add it</button><button type="button" data-do="endquote">Cancel</button></div></form>`;
+  el.showModal(); $('input', el).focus();
+}
+function moveWish(id, s) {
+  const w = db.Wishlist.get(id);
+  change('Wishlist', id, { status: s }, s === 'Got it' ? `${w.title} has arrived. Give it a shelf.` : s === 'Dropped' ? `${w.title} is off the wishlist.` : `Moved to ${WISH.find(([x]) => x === s)[1].toLowerCase()}.`);
+  if (s === 'Got it') { arrived = w; go('add'); }
+}
+let arrived = null; // a wish that has come true, on its way to a shelf
 /* ---------- linking devices and backups ---------- */
 let offered = null, showQr = false, saves = null, sure = '', lastSave = null;
 /** The newest dated copy, by the date at the end of its name. */
@@ -785,14 +957,22 @@ async function restore(name) {
 const offer = () => `<div class="panel stack"><h2>Link this device?</h2><p>The library will open here with all its books, and changes will be shared with the other devices.</p><p class="error" role="alert"></p><div class="row"><button type="button" class="main" data-k="link" data-do="linkit">Link this device</button><button type="button" data-do="nolink">Not now</button></div></div>`;
 /** Claude's scores, one book to a line: id|title|six meters|overall|tags. Nothing is changed unless every line is right. */
 function readScores(text) {
-  const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = [];
+  const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = []; let wishes = false;
   for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    if (line.startsWith('wish|')) { // a book for the wishlist; one already there only has its news brought up to date
+      const [, title, author, type, status, notes, match] = line.split('|').map((x) => x.trim()), m = Number(match);
+      if (!title || !WISH.some(([x]) => x === status) || !Number.isInteger(m) || m < 0 || m > 10) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
+      const old = [...db.Wishlist.values()].find((w) => plain(w.title) === plain(title));
+      if (old ? wished(old) : !books().some((b) => plain(b.title) === plain(title))) rows.push(['Wishlist', old?.id || 'x' + crypto.randomUUID(), old ? { status, notes: notes || old.notes } : { title, author: author || null, type: type || null, status, notes: notes || null, match: m || null }]);
+      wishes = true; continue;
+    }
     const [sid, name, pic] = line.split('|'), row = db.Series.get(sid);
     if (row?.name === name && PICS2.has(pic)) { rows.push(['Series', sid, { badge: pic }]); continue; }
     const [id, title, six, guess, tags = ''] = line.split('|'), b = db.Books.get(id), n = (six || '').split(' ').map(Number), g = Number(guess), t = split(tags);
     if (!b || b.title !== title || seen.has(id) || n.length !== 6 || !guess || [...n, g].some((x) => !Number.isInteger(x) || x < 0 || x > 10) || t.length > 5 || t.some((x) => !known.has(x))) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
     seen.add(id); rows.push(['Books', id, { ...Object.fromEntries(METERS.map(([m], i) => [m, n[i]])), guess: g, tags: t.join(';') }]);
   }
+  if (!rows.length && wishes) throw new Error('Those books are all on the shelves already.');
   if (!rows.length) throw new Error('Paste the lines from Claude first.');
   return rows;
 }
@@ -801,7 +981,8 @@ const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack">
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
 ${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => picture(b.cover)).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
 ${db ? `<h3>Book details</h3><p>Pages, year, ISBN, a short description and other readers' ratings, from Apple Books and Open Library. ${books().filter((b) => b.looked).length} of ${books().length} books looked up. It takes about 20 minutes. Keep this page open, and stop whenever you like.</p>${dig ? `<p role="status">${dig.on ? `Looking up ${dig.n + 1} of ${dig.of}…` : esc(dig.note) || `Done. Something was found for ${count(dig.got)}.`}</p>` : ''}<p><button type="button" data-k="collect" data-do="collect">${dig?.on ? 'Stop' : 'Collect the details'}</button></p>` : ''}
-${db ? '<h3>Add from Claude</h3><form id="addscores" class="stack"><label>Paste what Claude prepared: scores or symbols. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
+${db ? quoteDesk() : ''}
+${db ? '<h3>Add from Claude</h3><form id="addscores" class="stack"><label>Paste what Claude prepared: scores, symbols or new books for the wishlist. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}<p class="soft" style="margin-top:26px;font-size:15px">Pictures: <a href="https://game-icons.net" target="_blank" rel="noopener">Game Icons</a> by Lorc, Delapouite and others (CC BY 3.0), Fluent Emoji by Microsoft and Phosphor Icons (MIT).</p></div>`;
 
 /* ---------- actions ---------- */
@@ -999,6 +1180,13 @@ const DO = {
   pickall: () => { const l = listed(); picked = new Set(picked.size === l.length ? [] : l.map((b) => b.id)); draw(); },
   pickstate: (v) => { const l = [...picked].map((id) => db.Books.get(id)); picked = null; changeAll(l.flatMap((b) => stateRows(b, v)), `${count(l.length)} marked as ${v.toLowerCase()}.`); },
   finish: (v) => { const b = db.Books.get(v), n = nextOf(b); setState(b, 'Read', n ? `Finished! Next is ${n.title}.` : 'Finished!'); },
+  mood: (v) => { mood = { ...mood, m: toggle(mood.m, v), skip: 0 }; draw(); }, size: (v) => { mood = { ...mood, size: mood.size === v ? '' : v, skip: 0 }; draw(); }, more3: () => { mood.skip += 3; draw(); document.querySelectorAll('.picks li').forEach((x, i) => move(x, [{ opacity: 0, transform: 'translateX(40px)' }, {}], { delay: i * 60, fill: 'backwards' })); },
+  notnow: (v) => { notNow.add(v); draw(); }, startbook: (v) => { const b = db.Books.get(v); setState(b, 'Reading', `Enjoy ${b.title}. It is on shelf ${shortShelf(b.shelf) || 'not chosen yet'}.`); },
+  want: (v) => { const w = db.Wishlist.get(v); change('Wishlist', v, { want: w.want ? null : 1 }, w.want ? 'Back with the others.' : 'One you really want.'); }, wishmood: (v) => { wishGenre = wishGenre === v ? '' : v; draw(); }, addwish: askWish,
+  addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => $('#quoting').close(),
+  dropquote: (v) => { $('#quoting').close(); change('Quotes', v, { state: 'no' }, 'Quote removed.'); }, quoteoff: () => { store.set('quoteoff', today()); draw(); },
+  keepquote: (v) => change('Quotes', v, { state: 'yes' }, 'Kept.'), skipquote: (v) => change('Quotes', v, { state: 'no' }, 'Left out.'),
+  seek: () => { if (quest?.on) quest.on = false; else seekQuotes(); },
   collect: () => { if (dig?.on) { dig.on = false; dig.note = 'Stopped. Press the button again to carry on.'; draw(); } else collect(); },
   day: (v) => markDay(v), allstamps: () => { everyStamp = !everyStamp; draw(); }, endparty: () => $('#party').close(), toparty: () => { $('#party').close(); go('trophies'); scrollTo(0, 0); }, mistake: () => { $('#party').close(); DO.undo(); },
   open: (v) => go(`${route().view}/${encodeURIComponent(v)}`), close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
@@ -1178,13 +1366,14 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
+  if (e.target.dataset.wish) return moveWish(e.target.dataset.wish, e.target.value);
   if (e.target.dataset.k === 'p-move') { const s = e.target.value, l = [...picked]; if (s) { picked = null; changeAll(l.map((id) => ['Books', id, { shelf: s }]), `${count(l.length)} moved to ${shortShelf(s)}.`); } return; }
   if (e.target.dataset.k === 'times') return setTimes(Number(e.target.value));
   // a book in a known series takes that series' genre
   if (e.target.name === 'series' && e.target.form?.id === 'edit') { const s = books().find((b) => b.series === e.target.value.trim()); if (s) { e.target.form.genre.value = s.genre; if (!editing && s.shelf && !e.target.form.shelf.value) e.target.form.shelf.value = s.shelf; if (!e.target.form.author.value) e.target.form.author.value = s.author || ''; } }
 });
 document.addEventListener('keydown', (e) => {
-  if ($('#party').open) return;
+  if ($('#party').open || $('#quoting').open) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches?.('input,textarea') && undos.length) { e.preventDefault(); return DO.undo(); }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   const bar = e.target.closest?.('.bar'), sp = e.target.closest?.('.spine');
@@ -1212,8 +1401,10 @@ document.addEventListener('submit', async (e) => {
     if (!known && own.length >= 10) return say('You have ten tags of your own already. Take one off every book to free it.');
     if (known && tagsOf(current()).includes(known)) return say(`It already has ${known}.`);
     setTag(current(), known || tag);
-  } else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
-  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows, `Added for ${rows[0][0] === 'Series' ? `${rows.length} series` : count(rows.length)}.`); } catch (x) { t.querySelector('.error').textContent = x.message; } }
+  } else if (t.id === 'quoteform') saveQuote(t, d);
+  else if (t.id === 'wishform') { if (!d.title) return; change('Wishlist', 'x' + crypto.randomUUID(), { title: d.title, author: d.author || null, notes: d.notes || null, status: d.status, want: 1 }); $('#quoting').close(); say('On your wishlist.'); }
+  else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
+  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows); say(`Added for ${{ Series: `${rows.length} series`, Wishlist: 'the wishlist' }[rows[0][0]] || count(rows.length)}.`); } catch (x) { t.querySelector('.error').textContent = x.message; } }
   else if (t.id === 'rename') { change('Settings', 'library_name', { value: d.name }, 'Name saved.'); }
   else if (t.id === 'connect') {
     const btn = $('button.main', t), err = $('.error', t); btn.disabled = true; btn.textContent = 'Connecting…'; err.textContent = '';
@@ -1233,6 +1424,7 @@ function arrive() {
   takeOffer(); editTags = false; if (editing !== route().id) editing = null;
   if (route().view !== 'books') picked = null;
   if (route().view === 'dad') findLastSave();
+  if (route().view !== 'add') arrived = null;
   if (route().view === 'add') { $('#main').innerHTML = ''; draw(); $('#edit input')?.focus(); return; }
   const b = db && route().view === 'shelves' && db.Books.get(route().id), show = b ? turnTo(b) : null;
   if (route().id) away = true;
