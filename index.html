@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Her Library</title>
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the books</a>
+<header>
+  <h1 id="name">Her Library</h1>
+  <nav aria-label="Main">
+    <a href="#shelves">Shelves</a>
+    <a href="#books">All books</a>
+    <a href="#dad">For Dad</a>
+  </nav>
+  <button type="button" id="syncbtn" class="round" data-do="syncnow" aria-label="Sync now" hidden><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg></button>
+  <button type="button" id="themebtn" class="round" popovertarget="themes" aria-label="Change the theme"><svg class="ic" aria-hidden="true"><use href="#i-palette"/></svg></button>
+  <button type="button" class="main" data-do="add"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg><span>Add<span class="wide"> a book</span></span></button>
+  <p id="sync" role="status"></p>
+</header>
+<main id="main" tabindex="-1"></main>
+<aside id="card" aria-label="Book card" tabindex="-1" hidden></aside>
+<div id="themes" popover><h2>Theme</h2><div class="stack" id="themelist"></div></div>
+<div id="toast" role="status"></div>
+<script src="qr.js"></script>
+<script src="icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
