@@ -34,6 +34,8 @@ function load(data) {
     heads[name] = t.h;
     db[name] = new Map(t.r.map((r) => { const o = Object.fromEntries(t.h.map((h, i) => [h, r[i] ?? null])); return [String(o.id), o]; }));
   }
+  // what the sheet has not added yet is still kept here
+  for (const [name, cols] of Object.entries(SCHEMA)) { heads[name] = [...new Set([...(heads[name] || ['id']), ...cols])]; db[name] ||= new Map(); }
   for (const c of queue) put(c);
 }
 function put(c) {
@@ -54,12 +56,14 @@ let undos = []; // the last 20 actions, newest at the end, for as long as the ap
 /** Every row given changes together, so one Undo puts all of them back. */
 const change = (t, id, fields, words, also) => changeAll([[t, id, fields], ...(also ? [also] : [])], words);
 function changeAll(rows, words) {
-  const old = db[rows[0][0]].get(rows[0][1]);
+  const old = db[rows[0][0]].get(rows[0][1]), before = rows.some(([t, , x]) => t === 'Reads' || t === 'Books' && 'state' in x) && tally();
   const was = rows.map(([t, id, fields]) => [t, id, Object.fromEntries(Object.keys(fields).map((f) => [f, db[t].get(id)?.[f] ?? null]))]);
   for (const r of rows) write(...r, true);
+  if (before) for (const r of badgeRows(before, was)) { rows = [...rows, r]; const b = db.Badges.get(r[1]); was.push([r[0], r[1], { name: b?.name ?? null, kind: b?.kind ?? null, got: b?.got ?? null }]); write(...r, true); }
   save(); draw(); syncSoon();
   if (words && old) undos = [...undos, { words, was, set: rows }].slice(-20);
   if (words) say(words, !!old);
+  if (before) celebrate(before, rows);
 }
 function write(t, id, fields, quiet) {
   const at = Date.now();
@@ -85,7 +89,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour'], Days: ['read'], Badges: ['name', 'kind', 'got'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -115,7 +119,7 @@ async function sync() {
       queue = queue.filter((q) => !sent.includes(q));
       rev = a.rev;
       if (a.data) load(a.data);
-      clearOldThriller();
+      clearOldThriller(); found();
       save(); store.set('synced', lastSync = Date.now());
       if (typing() || grab || drag || gliding) stale = true; else draw(); // never redraw under her hand
     }
@@ -141,7 +145,7 @@ async function connect(url, code) {
   if (a.error === 'code') throw new Error('Another device already holds the key to this library. On that device, open For Dad and tap "Add another device".');
   if (a.error || !a.data) throw new Error('The script answered, but could not read the sheet. ' + (a.detail || ''));
   link = to; rev = a.rev; problem = ''; store.set('link', link);
-  load(a.data); save();
+  load(a.data); found(); save();
 }
 
 /* ---------- reading values ---------- */
@@ -240,7 +244,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -260,10 +264,11 @@ function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
   document.querySelectorAll('.leaving').forEach((n) => n.remove());
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
-  for (const n of document.querySelectorAll('nav a,#dadlink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
+  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'covers') $('#main').innerHTML = covers();
+  else if (r.view === 'trophies') $('#main').innerHTML = trophies();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
   else if (r.view === 'add') { if (!$('#edit')) $('#main').innerHTML = `<div class="panel">${form(null)}</div>`; }
   else {
@@ -275,6 +280,7 @@ function draw() {
   }
   const name = db?.Settings.get('library_name')?.value || 'Her Library';
   $('#name').textContent = name; document.title = name;
+  if (db) { const w = RANKS[step(tally().n, RANKS)]?.[1] || 'Trophies', el = $('#ranklink'); el.hidden = false; el.setAttribute('aria-label', `Trophies. Your rank: ${w}`); $('span', el).textContent = w; }
   for (const el of document.querySelectorAll('.books[data-code]')) { const x = scrolls.find(([code]) => code === el.dataset.code)?.[1] || 0; if (el.scrollLeft !== x) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
@@ -336,7 +342,7 @@ function now() {
     const row = b.series ? inOrder(b.series) : [], n = nextOf(b), queue = n ? row.filter((x) => x.num > b.num).slice(0, 12) : [];
     const gap = n && Number.isInteger(b.num) && n.num > b.num + 1 ? `Book ${b.num + 1} isn't on your shelves` : '';
     return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</button>
-<div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.length < 8 ? `<span class="dots" aria-hidden="true">${row.map((x) => `<i class="${state(x)}"></i>`).join('')}</span>` : ''}<span class="words">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</span></button>` : ''}</div></div>
+<div class="playing"><h2>Reading now</h2><button type="button" class="today" data-k="today-${esc(b.id)}" data-do="day" data-v="${today()}" ${press(readDays().has(today()))} aria-label="I read today">${icon('flame')}<span>${readDays().has(today()) ? `${streak()} ${streak() === 1 ? 'day' : 'days'}` : 'Read today?'}</span></button><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.length < 8 ? `<span class="dots" aria-hidden="true">${row.map((x) => `<i class="${state(x)}"></i>`).join('')}</span>` : ''}<span class="words">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</span></button>` : ''}</div></div>
 <div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall', LIKED)}${METERS.map(([m, w, ask]) => miniBar(b, m, w, ask)).join('')}</div>
 <button type="button" class="lower" data-k="lower-${esc(b.id)}" data-do="lower" aria-label="Put this panel away">${icon('down')}</button>
 <div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span>${front(x)}</button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
@@ -402,9 +408,10 @@ function card(b) {
   const ts = tagsOf(b), blankMeters = METERS.every(([m]) => val(b, m) == null), any = METERS.some(([m]) => b['her_' + m] != null) || b.rating != null;
   const all = { ...TAGS, ...(ownTags().length ? { 'Your own': ownTags() } : {}) };
   const at = trail.indexOf(b.id), arrow = (k, id, w) => `<button type="button" data-k="step-${k}" data-do="step" data-v="${esc(id)}" aria-label="${w}"${id ? '' : ' disabled'}>${icon(k)}</button>`;
-  return `<div class="cardbar">${arrow('prev', trail[at - 1], 'Previous book')}<span>${at < 0 ? '' : `${at + 1} of ${trail.length}`}</span>${arrow('next', at < 0 ? '' : trail[at + 1], 'Next book')}<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button></div><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</div><div><h2>${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p>${b.series ? `<p class="soft">${esc(b.num != null ? `${b.series}, book ${b.num}` : b.series)}</p>` : ''}</div></div>
+  return `<div class="cardbar">${arrow('prev', trail[at - 1], 'Previous book')}<span>${at < 0 ? '' : `${at + 1} of ${trail.length}`}</span>${arrow('next', at < 0 ? '' : trail[at + 1], 'Next book')}<button type="button" class="close" data-do="close" aria-label="Close">${icon('x')}</button></div><div class="top"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}${isRead(b) ? stamp(b) : ''}</div><div><h2>${esc(b.title)}</h2><p class="soft">${esc(b.author || 'No author listed')}</p>${b.series ? `<p class="soft">${esc(b.num != null ? `${b.series}, book ${b.num}` : b.series)}</p>` : ''}</div></div>
 <p style="margin-top:10px"><button type="button" class="chip kind" data-do="kindfind" data-v="${symbol(b)}" title="Show every book of this kind">${icon(symbol(b))}${KINDS[symbol(b)]}</button></p>
 ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check)} <button type="button" class="plain" data-do="checked">Done</button></p>` : ''}
+${b.blurb ? `<details class="blurb"><summary>What it's about</summary><p>${esc(b.blurb)}</p></details>` : ''}
 <h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>
 <h3>Your ratings</h3>${bar(b, 'rating', 'Overall', LIKED)}${METERS.map(([m, w, ask]) => bar(b, m, w, ask)).join('')}
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
@@ -413,6 +420,7 @@ ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check
 <h3>Tags</h3><div class="row">${ts.map((t) => `<button type="button" class="chip" data-k="t-${esc(t)}" data-do="tagfind" data-v="${esc(t)}" title="Show every book with this tag">${esc(t)}</button>`).join('')}<button type="button" class="plain" data-k="edittags" data-do="edittags" aria-expanded="${editTags}">${editTags ? 'Done' : ts.length ? 'Change tags' : 'Add tags'}</button></div>
 ${editTags ? `<div>${Object.entries(all).map(([g, l]) => `<p class="soft" style="margin:12px 0 4px">${g}</p><div class="row">${l.map((t) => `<button type="button" class="chip" data-k="e-${esc(t)}" data-do="tag" data-v="${esc(t)}" ${press(ts.includes(t))}>${esc(t)}</button>`).join('')}</div>`).join('')}<form id="newtag" class="row"><input name="tag" maxlength="24" required aria-label="A tag of your own" placeholder="A tag of your own" style="flex:1;width:auto"><button>Add</button></form></div>` : ''}
 <h3>Where it lives</h3><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}. ${esc(b.genre || '')}. ${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Its number comes from the sheet'}.</p>
+${facts(b)}
 <h3>Something wrong?</h3><button type="button" data-do="edit">Change the details</button>`;
 }
 function form(b) {
@@ -457,17 +465,51 @@ async function library(path) {
 /** The best answers for one book, best first. Sure means the same title and the same author. */
 function matches(b, found) {
   const t = bare(b.title), who = surname(b);
-  return found.filter((d) => d.src).map((d) => {
+  return found.map((d) => {
     const x = bare(d.title), head = bare(String(d.title).split(/[:(]/)[0]), same = x === t || head === t || t.length > 8 && x.endsWith(' ' + t), near = same || Math.min(x.length, t.length) > 5 && (x.startsWith(t + ' ') || t.startsWith(x + ' ') || t.endsWith(' ' + x)), author = !!who && d.by.some((a) => bare(a).split(' ').includes(who));
     return { ...d, sure: same && author, rank: near ? (x === t || head === t ? 3 : same ? 2 : 0) + (author ? 3 : 0) : 0 };
   }).filter((m) => m.rank).sort((a, b) => b.rank - a.rank);
 }
-const fromApple = (l) => l.map((d) => ({ title: d.trackName || '', by: [d.artistName || ''], src: picture(String(d.artworkUrl100 || '').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png)$/, '/400x600bb.jpg')), clean: true }));
-const fromLibrary = (l) => l.map((d) => ({ title: d.title || '', by: d.author_name || [], src: d.cover_i ? String(d.cover_i) : '', work: d.key }));
+const fromApple = (l) => l.map((d) => ({ title: d.trackName || '', by: [d.artistName || ''], src: picture(String(d.artworkUrl100 || '').replace(/\/\d+x\d+bb(-\d+)?\.(jpg|png)$/, '/400x600bb.jpg')), clean: true, facts: { stars_apple: d.averageUserRating, votes_apple: d.userRatingCount, blurb: tidy(d.description) } }));
+const fromLibrary = (l) => l.map((d) => ({ title: d.title || '', by: d.author_name || [], src: d.cover_i ? String(d.cover_i) : '', work: d.key, facts: { isbn: d.isbn?.find((x) => /^97(8[01]|881|893)\d+$/.test(x) && x.length === 13), pages: d.number_of_pages_median, year: d.first_publish_year, stars_open: d.ratings_count ? Math.round(d.ratings_average * 10) / 10 : null, votes_open: d.ratings_count } }));
+/** Eight books in one question, so all of them take a few minutes and not an hour. */
+async function askLibrary(part) {
+  const q = part.map((b) => `(title:"${words(b)}"${writer(b).includes(' ') && /^[a-z]+$/.test(surname(b)) ? ` AND author:"${surname(b)}"` : ''})`).join(' OR ');
+  return (await library(`/search.json?q=${encodeURIComponent(q)}&fields=key,title,author_name,cover_i,isbn,number_of_pages_median,first_publish_year,ratings_average,ratings_count&limit=100`)).docs || [];
+}
+/** A publisher's text without its formatting, cut at the end of a sentence. */
+function tidy(html) {
+  const t = new DOMParser().parseFromString(String(html || '').replace(/<(br|\/p)[^>]*>/gi, ' '), 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+  return t.length < 700 ? t : t.slice(0, 700).replace(/([.!?])[^.!?]*$/, '$1');
+}
+let dig = null; // {n, of, got, note} while the details are being collected
+/** Fills in what is still empty for every book, eight at a time, and never changes what is there. Stopping and starting again carries on. */
+async function collect() {
+  const todo = books().filter((b) => /^[AB]/.test(b.shelf) && !b.looked), me = dig = { on: true, n: 0, of: todo.length, got: 0, note: '' }, known = new Map();
+  const show = () => { if (route().view === 'dad' && !typing()) draw(); }, twice = async (job) => { try { return await job(); } catch { await new Promise((r) => setTimeout(r, 8000)); return job(); } };
+  const by = async (name) => { if (!known.has(name)) known.set(name, fromApple(await twice(() => apple(name, '&attribute=authorTerm&country=gb&limit=200')))); return known.get(name); };
+  // a comic of a novel she also has shares its title and author, so its details would be the novel's
+  const twin = (b) => b.genre === 'Graphic novel or comic' && todo.concat(books()).some((x) => x.genre !== b.genre && bare(x.title) === bare(b.title) && surname(x) === surname(b));
+  try {
+    for (let n = 0; n < todo.length && dig === me && me.on; n += 8) {
+      const part = todo.slice(n, n + 8), lib = fromLibrary(await twice(() => askLibrary(part)));
+      for (const b of part) {
+        if (!me.on) break;
+        const pick = (l) => matches(b, l).find((x) => x.sure), full = writer(b).includes(' '); let a = null;
+        if (full && !twin(b)) a = pick(await by(writer(b))) || pick(fromApple(await twice(() => apple(`${words(b)} ${writer(b)}`, '&country=us&limit=10'))));
+        const row = db.Books.get(b.id), all = twin(b) ? {} : { ...pick(lib)?.facts, ...a?.facts }, add = Object.fromEntries(Object.entries(all).filter(([k, v]) => v && (row?.[k] ?? '') === ''));
+        if (Object.keys(add).length) me.got++;
+        write('Books', b.id, { ...add, looked: today() }, true); me.n++; show();
+      }
+      save();
+    }
+  } catch (x) { me.note = `${x.message || 'The internet dropped out.'} What was found is saved. Press the button again to carry on.`; }
+  me.on = false; save(); syncSoon(); show();
+}
 async function findRow(code, all = false) {
   const me = hunt = { code, all, busy: true, note: '', items: books().filter((b) => b.shelf === code && (all || !b.cover)).map((b) => ({ b, pics: [], at: 0 })) }, l = me.items;
   const here = () => hunt === me && me.busy, show = () => { if (hunt === me && route().view === 'covers') draw(); };
-  const fill = (part, found) => { for (const i of part) { const m = matches(i.b, found).slice(0, 6), had = i.pics.length; if (!m.length) continue; i.work ||= m.find((x) => x.work)?.work; const seen = i.pics[i.at]?.src; i.pics = [...i.pics, ...m].filter((x, n, a) => a.findIndex((y) => y.src === x.src) === n).sort((a, b) => !!b.clean - !!a.clean); if (had && i.touched) i.at = Math.max(0, i.pics.findIndex((x) => x.src === seen)); if (!i.touched) { i.at = 0; i.use = !!(i.pics[0].clean && i.pics[0].sure); } } };
+  const fill = (part, found) => { for (const i of part) { const m = matches(i.b, found.filter((d) => d.src)).slice(0, 6), had = i.pics.length; if (!m.length) continue; i.work ||= m.find((x) => x.work)?.work; const seen = i.pics[i.at]?.src; i.pics = [...i.pics, ...m].filter((x, n, a) => a.findIndex((y) => y.src === x.src) === n).sort((a, b) => !!b.clean - !!a.clean); if (had && i.touched) i.at = Math.max(0, i.pics.findIndex((x) => x.src === seen)); if (!i.touched) { i.at = 0; i.use = !!(i.pics[0].clean && i.pics[0].sure); } } };
   const clean = (i) => i.pics.some((x) => x.clean && x.sure);
   let lost = '';
   const attempt = async (job) => { try { return await job(); } catch (x) { lost = /^(Open Library|Apple Books) /.test(x.message) ? x.message : 'Open Library could not be reached.'; return []; } };
@@ -475,7 +517,7 @@ async function findRow(code, all = false) {
   const names = [...new Set(l.map(({ b }) => writer(b)).filter((n) => n.includes(' ')))];
   for (const [n, name] of names.entries()) { me.note = `Asking Apple Books about ${name} (${n + 1} of ${names.length})…`; show(); const r = await attempt(() => apple(name, '&attribute=authorTerm&country=gb&limit=200')); if (!here()) return; fill(l.filter(({ b }) => writer(b) === name), fromApple(r)); }
   const rest = l.filter((i) => !clean(i));
-  for (let n = 0; n < rest.length; n += 8) { me.note = 'Asking Open Library about the rest…'; show(); const part = rest.slice(n, n + 8), q = part.map(({ b }) => `(title:"${words(b)}"${writer(b).includes(' ') && /^[a-z]+$/.test(surname(b)) ? ` AND author:"${surname(b)}"` : ''})`).join(' OR '), r = await attempt(async () => (await library(`/search.json?q=${encodeURIComponent(q)}&fields=key,title,author_name,cover_i&limit=100`)).docs || []); if (!here()) return; fill(part, fromLibrary(r)); }
+  for (let n = 0; n < rest.length; n += 8) { me.note = 'Asking Open Library about the rest…'; show(); const part = rest.slice(n, n + 8), r = await attempt(() => askLibrary(part.map(({ b }) => b))); if (!here()) return; fill(part, fromLibrary(r)); }
   for (const [n, i] of rest.entries()) { me.note = `Looking closer at ${i.b.title} (${n + 1} of ${rest.length})…`; show(); const r = await attempt(() => apple(`${words(i.b)} ${writer(i.b)}`, '&country=us&limit=10')); if (!here()) return; fill([i], fromApple(r)); }
   me.busy = false; me.note = lost && !l.some((i) => i.pics.length) ? `${lost} Check the internet, then try this row again.` : ''; show();
 }
@@ -501,6 +543,169 @@ ${h ? `<h3>${name(h.code)}</h3><p role="status">${h.note ? esc(h.note) : h.items
 <p class="row">${h.busy ? '<button type="button" data-k="coverstop" data-do="coverstop">Stop looking</button>' : ''}${done && !h.all ? `<button type="button" data-k="coverall" data-do="coverall">Look again at the ${done} already done</button>` : ''}</p>
 <ul class="hunted">${h.items.map(tile).join('')}</ul>
 ${h.items.length ? `<div class="count stuck"><strong>${n} decided</strong><button type="button" class="main" data-k="coversave" data-do="coversave"${n ? '' : ' disabled'}>Save ${n === h.items.length ? 'this row' : 'these'}</button></div>` : ''}` : ''}</section>`;
+}
+/* ---------- badges, ranks and the reading streak: worked out from what she has read, only series badges and days are saved ---------- */
+const RANKS = [[1, 'Page Turner', 'book'], [50, 'Story Seeker', 'compass'], [150, 'Quest Taker', 'scroll'], [300, 'Realm Walker', 'castle'], [500, 'Lore Keeper', 'books'], [550, 'Star Reader', 'star'], [600, 'Legend Weaver', 'feather'], [650, 'Phoenix Scholar', 'phoenix'], [700, 'Grand Archivist', 'key'], [750, 'Dragon of the Library', 'dragon']];
+const LEVELS = [[1, 'Beginner'], [10, 'Explorer'], [25, 'Skilled'], [50, 'Expert'], [75, 'Specialist'], [100, 'Master']];
+const metal = (k) => 'l' + [0, 1, 2, 3, 4, 7, 5][k]; // sapphire comes before the amethyst of the top level
+const FIELDS = { 'Graphic novel or comic': 'Comics', 'Myth and epic': 'Mythology', 'Classic': 'Classics', 'Picture book': 'Picture books' };
+/** Worlds she can rise through, each with titles of its own: symbols a book may carry, tags or words that also count, then the five titles. */
+const RUNGS = [1, 5, 15, 30, 50];
+const WORLDS = {
+  'Greek gods': [['trident', 'temple'], [], /^$/, ['Mortal', 'Temple Keeper', 'Demigod', 'Oracle', 'Olympian']],
+  'Dragons': [['dragon'], ['Dragons'], /dragon/, ['Egg Finder', 'Hatchling Keeper', 'Dragon Rider', 'Dragon Whisperer', 'Dragon Queen']],
+  'Pirates and the sea': [['ship'], ['At sea', 'Treasure hunt'], /pirate|treasure/, ['Deckhand', 'Sailor', 'First Mate', 'Pirate Captain', 'Pirate Queen']],
+  'Mysteries': [['lens'], ['Detectives', 'Puzzles and codes'], /mystery/, ['Curious Cat', 'Clue Finder', 'Sleuth', 'Detective', 'Mastermind']],
+  'Magic': [['wand', 'gem', 'unicorn', 'sparkles'], ['Magic school'], /^$/, ['Apprentice', 'Spell Caster', 'Enchantress', 'Sorceress', 'Archmage']],
+  'Epics of India': [['bow'], ['Indian stories'], /^$/, ['Listener', 'Storyteller', 'Archer', 'Charioteer', 'Maharani']],
+  'Spies': [['spy'], ['Spies', 'Heist'], /\bspy\b/, ['Recruit', 'Code Breaker', 'Field Agent', 'Double Agent', 'Spymaster']],
+  'Time travel': [['tree'], ['Time travel'], /^$/, ['Day Tripper', 'Time Hopper', 'Time Traveller', 'Century Jumper', 'Keeper of Time'], /Treehouse/],
+  'Ancient worlds': [['amphora', 'sun', 'axe', 'scroll'], ['Real history'], /^$/, ['Digger', 'Map Maker', 'Scribe', 'General', 'Empress']],
+  'Explorers': [['plane', 'compass'], ['Survival'], /^$/, ['Backpacker', 'Scout', 'Trailblazer', 'Navigator', 'World Explorer']],
+  'Fairy tales': [['castle'], [], /^$/, ['Dreamer', 'Forest Guide', 'Castle Keeper', 'Fairy Godmother', 'Queen of Tales']],
+  'Monsters and ghosts': [['ghost'], [], /monster|ghost/, ['Torch Bearer', 'Ghost Spotter', 'Monster Tamer', 'Night Watcher', 'Monster Boss']],
+  'Laugh out loud': [['laugh', 'chocolate'], [], /^$/, ['Giggler', 'Joker', 'Prankster', 'Comedian', 'Queen of Comedy']],
+  'Space': [['rocket'], ['Space and science'], /^$/, ['Stargazer', 'Cadet', 'Pilot', 'Commander', 'Star Captain']],
+  'School stories': [['school'], ['School story', 'Magic school'], /^$/, ['New Girl', 'Form Captain', 'Prefect', 'Head Girl', 'Headmistress']]
+};
+/** Worlds whose usual symbol is already on another badge wear one of their own. */
+const OWN = { 'Time travel': 'hourglass', 'Pirates and the sea': 'pirate', 'Magic': 'crystal', 'Explorers': 'globe', 'Laugh out loud': 'masks' };
+const face = (w) => OWN[w] || WORLDS[w][0][0];
+const titles = (w) => RUNGS.map((at, i) => [at, WORLDS[w][3][i]]);
+const inWorld = (b, [marks, tags, says, , not]) => !not?.test(b.series) && (marks.includes(symbol(b)) || tagsOf(b).some((t) => tags.includes(t)) || says.test(plain(b.title)));
+const field = (g) => FIELDS[g] || g;
+/** How far up a ladder n stands, or -1 before its first rung. */
+const step = (n, ladder) => ladder.findLastIndex(([at]) => n >= at);
+const isRead = (b) => state(b) === 'Read' || timesRead(b) > 0;
+/** Everything she has read, each different book once. Books passed on still count. */
+function tally() {
+  const logged = new Set([...db.Reads.values()].filter((r) => r.finished).map((r) => r.book_id)), seen = new Set(), read = [], genres = {}, worlds = {}, series = {};
+  for (const b of db.Books.values()) {
+    if (!b.title) continue;
+    const done = state(b) === 'Read' || b.before > 0 || logged.has(b.id), key = plain(`${b.title}|${b.author}|${b.series}`);
+    if (b.series) { const s = series[b.series] ||= { name: b.series, all: 0, read: 0, b }; s.all++; if (done) s.read++; }
+    if (!done || seen.has(key)) continue;
+    seen.add(key); read.push(b);
+    // Rick Riordan's novels are filed as fantasy, and are all about the gods
+    for (const g of new Set([b.genre, ...(/Riordan/.test(b.author) ? ['Myth and epic'] : [])])) if (GENRES[g]) genres[g] = (genres[g] || 0) + 1;
+    for (const w in WORLDS) if (inWorld(b, WORLDS[w])) worlds[w] = (worlds[w] || 0) + 1;
+  }
+  return { n: read.length, read, genres, worlds, series, done: Object.values(series).filter((s) => s.all > 1 && s.read === s.all).map((s) => s.name) };
+}
+const badgeId = (name) => 's:' + name, held = (name) => db.Badges.get(badgeId(name))?.kind;
+/** The series badges a change wins, or takes back when a book turns out not to be read after all. */
+function badgeRows(before, was) {
+  const now = tally(), slip = was.some(([t, , x]) => t === 'Books' && x.state === 'Read');
+  return [...now.done.filter((s) => !held(s)).map((s) => ['Badges', badgeId(s), { name: s, kind: 'earned', got: today() }]),
+    ...(slip ? before.done.filter((s) => held(s) && !now.done.includes(s)).map((s) => ['Badges', badgeId(s), { kind: null }]) : [])];
+}
+/** Once for the whole library: the Founder's badge, and one for every series finished before badges began. */
+function found() {
+  if (!db.Books.size) return;
+  if (!db.Badges.get('founder')?.kind) {
+    write('Badges', 'founder', { name: 'Founder', kind: 'founder', got: today() }, true);
+    for (const s of tally().done) if (!held(s)) write('Badges', badgeId(s), { name: s, kind: 'legacy', got: null }, true);
+  }
+  greet();
+}
+/** The founder's welcome, once on each device. */
+function greet() {
+  if (store.get('founded') || !db?.Badges.get('founder')?.kind || typing() || $('#party').open || route().view === 'dad') return;
+  store.set('founded', true); setTimeout(foundersParty, 500);
+}
+
+const dayBack = (i) => { const d = new Date(today() + 'T12:00'); d.setDate(d.getDate() - i); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-'); };
+const bookDays = () => new Set([...db.Reads.values()].flatMap((r) => [r.started, r.finished]).filter(Boolean));
+const readDays = () => new Set([...[...db.Days.values()].filter((d) => d.read).map((d) => d.id.slice(1)), ...bookDays()]);
+/** Days read in this run. Today is still open, and one missed day in any seven is forgiven. */
+function streak(days = readDays()) {
+  let n = 0, missed = null;
+  for (let i = 0; ; i++) {
+    if (days.has(dayBack(i))) n++;
+    else if (i) { if (missed !== null && i - missed < 7) return n; missed = i; }
+  }
+}
+function markDay(d) {
+  if (bookDays().has(d)) return say('You started or finished a book that day, so it counts already.');
+  const on = !readDays().has(d);
+  change('Days', 'd' + d, { read: on ? 1 : null }, on ? `${d === today() ? 'Read today.' : `${niceDate(d)} counts too.`}` : `${niceDate(d)} is off your streak.`);
+  if (!on) return;
+  const n = streak(); say(n > 1 ? `${n} days of reading. Keep it going!` : 'Day one of a new streak!');
+  move($(`[data-do=day][data-v="${d}"] .ic`), [{ transform: 'scale(.4)' }, { transform: 'scale(1.5) rotate(-8deg)', offset: .5 }, {}], { duration: 520 });
+}
+
+const tint = (b) => COLOURS[lookOf(b).colour ?? [...String(b.series || b.title)].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % COLOURS.length, 7)];
+const seal = (kind, sym, g) => `<span class="seal ${kind}"${g ? ` style="--g:${g}"` : ''} aria-hidden="true"><i></i>${icon(sym)}</span>`;
+const stamp = (b) => `<span class="stamp" style="--g:${tint(b)}" aria-hidden="true">${icon(symbol(b))}<b>${esc(b.num ?? '')}</b></span>`;
+const fill = (from, to, of) => `<div class="fill"><i style="width:${Math.min(100, to / of * 100)}%" data-from="${Math.min(100, from / of * 100)}"></i></div>`;
+const more = (n) => count(n).replace(' ', ' more ');
+/** The next rung of a ladder, for a meter: where she is and what it takes. */
+const goal = (n, ladder) => ladder[step(n, ladder) + 1];
+
+let everyStamp = false;
+function trophies() {
+  if (!db) return '';
+  const t = tally(), r = step(t.n, RANKS), up = goal(t.n, RANKS), days = readDays(), own = [...db.Badges.values()].filter((b) => b.kind && b.id !== 'founder').sort((a, b) => (b.got || '').localeCompare(a.got || '') || a.name.localeCompare(b.name)), f0 = db.Badges.get('founder');
+  const todo = Object.values(t.series).filter((s) => !held(s.name) && s.all > 1).sort((a, b) => b.read / b.all - a.read / a.all || a.all - b.all), week = [6, 5, 4, 3, 2, 1, 0].map(dayBack), n = streak(days);
+  const fields = Object.keys(GENRES).map((g) => [g, t.genres[g] || 0]).sort((a, b) => b[1] - a[1]);
+  const worlds = Object.keys(WORLDS).map((w) => [w, t.worlds[w] || 0]).sort((a, b) => b[1] - a[1]);
+  // the closest prizes of each sort, so there is always something within reach
+  const near = [...worlds.map(([w, x]) => [goal(x, titles(w)), x, w]).filter(([z, x]) => z && x).map(([z, x, w]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`gem6 l${step(z[0], titles(w)) + 1}`, face(w)), name: z[1], go: `data-do="goalworld" data-v="${WORLDS[w][0][0]}"` })).sort((a, b) => a.left - b.left).slice(0, 2),
+    ...fields.map(([g, x]) => [goal(x, LEVELS), x, g]).filter(([z, x]) => z && x).map(([z, x, g]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`shield ${metal(step(z[0], LEVELS) + 1)}`, GENRES[g]), name: `${z[1]} in ${field(g)}`, go: `data-do="goalgenre" data-v="${esc(g)}"` })).sort((a, b) => a.left - b.left).slice(0, 1),
+    ...todo.map((s) => ({ left: s.all - s.read, now: s.read, of: s.all, art: seal('coin earned', symbol(s.b), tint(s.b)), name: s.name, go: `data-do="seriesfind" data-v="${esc(s.name)}"` })).sort((a, b) => a.left - b.left).slice(0, 1)].sort((a, b) => a.left - b.left);
+  const stamps = [...t.read].map((b) => [b, finishes(b)[0]?.finished || '']).sort((a, b) => b[1].localeCompare(a[1]) || String(a[0].series || a[0].title).localeCompare(String(b[0].series || b[0].title)) || a[0].num - b[0].num).map(([b]) => b);
+  return `<section class="trophies" aria-label="Trophies"><div class="podium"><div class="rankbox">${seal('crest', RANKS[Math.max(0, r)][2])}<div><h2>${r < 0 ? 'Your story starts here' : RANKS[r][1]}</h2><p>${count(t.n)} read</p>${up ? `${fill(t.n, t.n, up[0])}<p class="soft">${more(up[0] - t.n)} to ${up[1]}</p>` : '<p class="soft">The highest rank there is.</p>'}</div>
+<ol class="ladder">${RANKS.map(([at, w, k], i) => `<li class="${i > r ? 'locked' : i === r ? 'here' : ''}">${seal('crest', k)}<span>${w}<small>${at === 1 ? 'first book' : `${at} books`}</small></span></li>`).join('')}</ol></div>
+<div class="streakbox${n ? '' : ' cold'}"><h2>${icon('flame')}${n} ${n === 1 ? 'day' : 'days'}</h2><p class="soft">${n ? 'Your reading streak' : 'Read a little today to start a streak'}</p><button type="button" class="main" data-k="today" data-do="day" data-v="${today()}" ${press(days.has(today()))}>${icon(days.has(today()) ? 'check' : 'flame')}${days.has(today()) ? 'Read today' : 'I read today'}</button>
+<div class="week" role="group" aria-label="The last seven days">${week.map((d) => `<button type="button" data-k="day-${d}" data-do="day" data-v="${d}" ${press(days.has(d))} aria-label="${niceDate(d)}, ${days.has(d) ? 'read' : 'not marked'}"><span>${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2)}</span>${icon('flame')}</button>`).join('')}</div><p class="soft small">Forgot to tap? Tap the day you read. One missed day a week never breaks a streak.</p></div></div>
+${near.length ? `<h2>Within reach</h2><div class="near">${near.map((x) => `<button type="button" ${x.go} data-k="near-${esc(x.name)}">${x.art}<span><strong>${esc(x.name)}</strong>${fill(x.now, x.now, x.of)}<small>${more(x.left)}</small></span></button>`).join('')}</div>` : ''}
+<h2>Worlds</h2><p class="soft">Every world has its own titles to rise through.</p><ul class="shields worlds">${worlds.map(([w, x]) => { const l = step(x, titles(w)), z = goal(x, titles(w)); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`gem6 l${l + 1}`, face(w))}<div><strong>${l < 0 ? 'Not started' : titles(w)[l][1]}</strong><p>${w}</p><div class="pips" aria-hidden="true">${RUNGS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read, the top title`}</small></div></li>`; }).join('')}</ul>
+<h2>Genre badges</h2><ul class="shields">${fields.map(([g, x]) => { const l = step(x, LEVELS), z = goal(x, LEVELS); return `<li class="${l < 0 ? 'locked' : ''}">${seal(`shield ${metal(l + 1)}`, GENRES[g])}<div><strong>${field(g)}</strong><p>${l < 0 ? 'Not started' : LEVELS[l][1]}</p><div class="pips" aria-hidden="true">${LEVELS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read`}</small></div></li>`; }).join('')}</ul>
+<h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li>${seal(`coin ${b.kind}`, symbol(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
+${todo.length ? `<details><summary>${todo.length} still to win</summary><ul class="coins">${todo.map((s) => `<li class="locked">${seal('coin', symbol(s.b), tint(s.b))}<strong>${esc(s.name)}</strong><small>${s.read} of ${s.all} read</small></li>`).join('')}</ul></details>` : ''}
+<h2>Book stamps <small>${t.n} collected</small></h2><p class="soft">One for every book you finish.</p><div class="album">${stamps.slice(0, everyStamp ? 1e4 : 36).map((b) => `<button type="button" data-k="st-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" title="${esc(b.title)}" aria-label="${esc(b.title)}">${stamp(b)}</button>`).join('')}</div>${stamps.length > 36 ? `<p><button type="button" data-k="allstamps" data-do="allstamps">${everyStamp ? 'Show fewer' : `Show all ${stamps.length}`}</button></p>` : ''}</section>`;
+}
+/** The prize-giving. The first prize gets the stage, the rest stand beside it. */
+function party(name, prizes, body, slip) {
+  const el = $('#party');
+  el.innerHTML = `<div class="stage"><i class="rays"></i>${prizes[0]}</div>${prizes.length > 1 ? `<div class="also">${prizes.slice(1, 6).join('')}</div>` : ''}<h2 id="partyname">${esc(name)}</h2>${body}<div class="row"><button type="button" class="main" data-do="endparty" autofocus>Keep going</button><button type="button" data-do="toparty">See my trophies</button></div>${slip ? '<button type="button" class="plain" data-do="mistake">Oops, that was a mistake</button>' : ''}`;
+  if (!el.open) el.showModal();
+  move(el, [{ opacity: 0, transform: 'translateY(30px) scale(.94)' }, {}], { duration: 360 });
+  move($('.stage > :last-child', el), [{ transform: 'scale(0) rotate(-200deg)' }, { transform: 'scale(1.18) rotate(12deg)', offset: .62 }, { transform: 'scale(.96) rotate(-3deg)', offset: .82 }, {}], { duration: 950, delay: 120, fill: 'backwards', easing: 'cubic-bezier(.3,.7,.3,1)' });
+  el.querySelectorAll('.also > *').forEach((x, i) => move(x, [{ opacity: 0, transform: 'scale(.2)' }, { transform: 'scale(1.15)', offset: .7 }, {}], { duration: 420, delay: 700 + i * 130, fill: 'backwards' }));
+  el.querySelectorAll('.fill i').forEach((x, i) => move(x, [{ transform: `scaleX(${x.dataset.from / parseFloat(x.style.width) || 0})` }, {}], { duration: 900, delay: 800 + i * 200, fill: 'backwards' }));
+  setTimeout(() => cheer(el), 380); fanfare();
+}
+function celebrate(before, rows) {
+  const now = tally(), done = rows.find(([t, , x]) => t === 'Reads' && x.finished), b = done && db.Books.get(done[2].book_id), prizes = [], lines = [];
+  const rank = step(now.n, RANKS), up = goal(now.n, RANKS);
+  if (rank > step(before.n, RANKS)) { prizes.push(seal('crest', RANKS[rank][2])); lines.push(`New rank: ${RANKS[rank][1]}`); }
+  for (const [t, , x] of rows) if (t === 'Badges' && x.kind) { const s = now.series[x.name].b; prizes.push(seal('coin earned', symbol(s), tint(s))); lines.push(`You finished all of ${x.name}`); }
+  for (const g in now.genres) { const l = step(now.genres[g], LEVELS); if (l > step(before.genres[g] || 0, LEVELS)) { prizes.push(seal(`shield ${metal(l + 1)}`, GENRES[g])); lines.push(`${LEVELS[l][1]} in ${field(g)}`); } }
+  for (const w in now.worlds) { const l = step(now.worlds[w], RUNGS.map((x) => [x])); if (l > step(before.worlds[w] || 0, RUNGS.map((x) => [x]))) { prizes.push(seal(`gem6 l${l + 1}`, face(w))); lines.push(`${w}: you are now ${WORLDS[w][3][l]}`); } }
+  if (!b && !prizes.length) return; // ticking off an old book is not an event
+  if (b) prizes.push(stamp(b));
+  const s = b?.series && now.series[b.series], after = b && nextOf(b), n = after && !isRead(after) ? after : null;
+  party(lines.shift() || 'Another one finished!', prizes, `${lines.slice(0, 4).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
+${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}`, true);
+}
+function foundersParty() {
+  const t = tally(), r = step(t.n, RANKS), won = [...db.Badges.values()].filter((b) => b.kind === 'legacy').length;
+  party('Founder of the library', [seal('crest gold', 'feather')], `<p>You built ${esc(db.Settings.get('library_name')?.value || 'this library')}. This badge is yours for good, and nobody else can win it.</p>${r >= 0 ? `<p class="soft">${count(t.n)} read already makes you a <strong>${RANKS[r][1]}</strong>${won ? `, with ${won} series ${won === 1 ? 'badge' : 'badges'} waiting` : ''}.</p>` : ''}`);
+}
+/** Three soft notes, only when sounds are on. */
+function fanfare() {
+  if (quiet() || !navigator.userActivation?.hasBeenActive) return;
+  try {
+    speaker ??= new AudioContext(); if (speaker.state === 'suspended') speaker.resume();
+    [523, 659, 784, 1047].forEach((f, i) => { const t = speaker.currentTime + .15 + i * .11, o = speaker.createOscillator(), g = speaker.createGain(); o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.07, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + .6); o.connect(g); g.connect(speaker.destination); o.start(t); o.stop(t + .65); });
+  } catch { /* a device without sound just stays quiet */ }
+}
+/** What the look-up found. Other readers' stars stay hidden until she has given her own. */
+function facts(b) {
+  const l = [b.pages && `${b.pages} pages`, b.year && `First published ${b.year}`].filter(Boolean), star = (w, s, n) => s ? `<li>${w}: ${s} out of 5, from ${Number(n || 0).toLocaleString('en-IN')} ${n === 1 ? 'rating' : 'ratings'}</li>` : '';
+  const stars = star('Apple Books', b.stars_apple, b.votes_apple) + star('Open Library', b.stars_open, b.votes_open);
+  return !l.length && !stars && !b.isbn ? '' : `<h3>About the book</h3>${l.length ? `<p>${esc(l.join('. '))}.</p>` : ''}${b.isbn ? `<p class="soft">ISBN ${esc(b.isbn)}. Your copy may be another printing.</p>` : ''}${stars ? b.rating != null ? `<p style="margin-top:8px">What other readers gave it</p><ul class="stars">${stars}</ul>` : '<p class="soft">Give your own Overall score to see what other readers thought.</p>' : ''}`;
 }
 /* ---------- linking devices and backups ---------- */
 let offered = null, showQr = false, saves = null, sure = '', lastSave = null;
@@ -554,6 +759,7 @@ const dad = () => offered && !window.SEED ? offer() : `<div class="panel stack">
 <p>${link ? `Connected. ${queue.length ? 'Some changes are still waiting to go.' : 'Everything is saved to the sheet.'}${lastSync ? ` Last synced ${clock(lastSync)}.` : ''}` : 'Paste the web app link from Apps Script. This device then holds the key to the library.'}</p>
 ${link ? linked() : ''}${link ? '<details><summary>Change the web app link</summary>' : ''}<form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form>${link ? '</details>' : ''}`}
 ${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => picture(b.cover)).length} of ${books().length} books have one.</p><p><a class="button" href="#covers">Find covers</a></p>` : ''}
+${db ? `<h3>Book details</h3><p>Pages, year, ISBN, a short description and other readers' ratings, from Apple Books and Open Library. ${books().filter((b) => b.looked).length} of ${books().length} books looked up. It takes about 20 minutes. Keep this page open, and stop whenever you like.</p>${dig ? `<p role="status">${dig.on ? `Looking up ${dig.n + 1} of ${dig.of}…` : esc(dig.note) || `Done. Something was found for ${count(dig.got)}.`}</p>` : ''}<p><button type="button" data-k="collect" data-do="collect">${dig?.on ? 'Stop' : 'Collect the details'}</button></p>` : ''}
 ${db ? '<h3>Add scores</h3><form id="addscores" class="stack"><label>Paste the scores from Claude. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}</div>`;
 
@@ -611,11 +817,11 @@ function setTimes(n) {
 const still = matchMedia('(prefers-reduced-motion:reduce)');
 const move = (el, frames, o) => { if (el && !still.matches) return el.animate(frames, { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)', ...o }); };
 const slide = (d) => document.querySelectorAll('.books').forEach((el, i) => move(el, [{ opacity: 0, transform: `translateX(${24 * d}px)` }, {}], { delay: i * 30, fill: 'backwards' }));
-function cheer() {
+function cheer(on = document.body) {
   if (still.matches) return;
   for (let i = 0; i < 26; i++) {
     const el = document.createElement('i'), a = Math.PI * (1.1 + .8 * Math.random()), r = 140 + 240 * Math.random();
-    el.className = 'bit'; el.style.background = COLOURS[i % COLOURS.length]; document.body.append(el);
+    el.className = 'bit'; el.style.background = COLOURS[i % COLOURS.length]; on.append(el);
     el.animate([{ transform: 'none' }, { transform: `translate(${Math.cos(a) * r}px,${Math.sin(a) * r}px) rotate(${r}deg)`, opacity: 1, offset: .5 }, { transform: `translate(${Math.cos(a) * r * 1.2}px,${Math.sin(a) * r + 220}px) rotate(${r * 2}deg)`, opacity: 0 }], { duration: 1300, easing: 'cubic-bezier(.2,.7,.4,1)' }).onfinish = () => el.remove();
   }
 }
@@ -751,7 +957,9 @@ const DO = {
   pickmode: () => { picked = picked ? null : new Set(); draw(); }, pick: (v) => { picked.has(v) ? picked.delete(v) : picked.add(v); draw(); },
   pickall: () => { const l = listed(); picked = new Set(picked.size === l.length ? [] : l.map((b) => b.id)); draw(); },
   pickstate: (v) => { const l = [...picked].map((id) => db.Books.get(id)); picked = null; changeAll(l.flatMap((b) => stateRows(b, v)), `${count(l.length)} marked as ${v.toLowerCase()}.`); },
-  finish: (v) => { const b = db.Books.get(v), n = nextOf(b); setState(b, 'Read', n ? `Finished! Next is ${n.title}.` : 'Finished!'); cheer(); },
+  finish: (v) => { const b = db.Books.get(v), n = nextOf(b); setState(b, 'Read', n ? `Finished! Next is ${n.title}.` : 'Finished!'); },
+  collect: () => { if (dig?.on) { dig.on = false; dig.note = 'Stopped. Press the button again to carry on.'; draw(); } else collect(); },
+  day: (v) => markDay(v), allstamps: () => { everyStamp = !everyStamp; draw(); }, endparty: () => $('#party').close(), toparty: () => { $('#party').close(); go('trophies'); scrollTo(0, 0); }, mistake: () => { $('#party').close(); DO.undo(); },
   open: (v) => go(`${route().view}/${encodeURIComponent(v)}`), close: () => { const id = route().id; editing = null; go(route().view); $(`[data-k="b-${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
   add: () => go('add'), cancel: () => { if (editing) { editing = null; draw(); } else go('shelves'); }, edit: () => { editing = route().id; draw(); $('#card').scrollTop = 0; $('#edit input').focus(); },
   undo: () => {
@@ -766,6 +974,8 @@ const DO = {
   fop: (v) => { f.m[v][0] = { min: 'max', max: 'is', is: 'min' }[f.m[v][0]]; draw(); showFirst(); },
   step: (v) => { stepping = true; history.replaceState(null, '', `#${route().view}/${encodeURIComponent(v)}`); arrive(); }, raise: () => sink(false), lower: () => sink(true),
   flip: (v) => { flipped.has(v) ? flipped.delete(v) : flipped.add(v); turnRound([v], hold0); hold0 = null; },
+  goalworld: (v) => { f = { ...blank(), kind: v, states: ['Unread'] }; go('books'); },
+  goalgenre: (v) => { f = { ...blank(), genres: [v], states: ['Unread'] }; go('books'); },
   seriesfind: (v) => { f = { ...blank(), series: v }; sort = 'series'; go('books'); },
   ftag: (v) => { f.tags = toggle(f.tags, v); draw(); }, any: (v) => { f.any = !!v; draw(); }, fstate: (v) => { f.states = toggle(f.states, v); draw(); }, fgenre: (v) => { f.genres = toggle(f.genres, v); draw(); },
   use: (v) => { f = { ...blank(), ...searches()[v] }; draw(); showFirst(); },
@@ -932,6 +1142,7 @@ document.addEventListener('change', (e) => {
   if (e.target.name === 'series' && e.target.form?.id === 'edit') { const s = books().find((b) => b.series === e.target.value.trim()); if (s) { e.target.form.genre.value = s.genre; if (!editing && s.shelf && !e.target.form.shelf.value) e.target.form.shelf.value = s.shelf; if (!e.target.form.author.value) e.target.form.author.value = s.author || ''; } }
 });
 document.addEventListener('keydown', (e) => {
+  if ($('#party').open) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches?.('input,textarea') && undos.length) { e.preventDefault(); return DO.undo(); }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
   const bar = e.target.closest?.('.bar'), sp = e.target.closest?.('.spine');
@@ -983,7 +1194,7 @@ function arrive() {
   if (route().view === 'add') { $('#main').innerHTML = ''; draw(); $('#edit input')?.focus(); return; }
   const b = db && route().view === 'shelves' && db.Books.get(route().id), show = b ? turnTo(b) : null;
   if (route().id) away = true;
-  draw(); show?.();
+  draw(); show?.(); greet();
 }
 addEventListener('hashchange', arrive);
 addEventListener('online', sync); addEventListener('offline', status);
@@ -994,6 +1205,7 @@ setInterval(() => { if (!document.hidden && navigator.onLine) sync(); }, 60000);
 // the trial copy never empties its queue, so her changes go back on top of newer data
 const kept = window.SEED || store.get('data');
 if (kept) load(kept);
+if (window.SEED) { found(); save(); }
 takeOffer();
 if (db && (route().id || route().view === 'dad')) arrive(); else draw();
 sync();

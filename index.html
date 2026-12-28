@@ -18,6 +18,7 @@
     <a href="#shelves">Shelves</a>
     <a href="#books">All books</a>
   </nav>
+  <a href="#trophies" id="ranklink" hidden><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg><span></span></a>
   <button type="button" id="undobtn" class="round" data-do="undo" aria-label="Undo" hidden><svg class="ic" aria-hidden="true"><use href="#i-undo"/></svg></button>
   <button type="button" id="syncbtn" class="round" data-do="syncnow" aria-label="Sync now" hidden><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg></button>
   <button type="button" id="themebtn" class="round" popovertarget="themes" aria-label="Change the theme"><svg class="ic" aria-hidden="true"><use href="#i-palette"/></svg></button>
@@ -28,6 +29,7 @@
 <main id="main" tabindex="-1"></main>
 <aside id="card" aria-label="Book card" tabindex="-1" hidden></aside>
 <div id="themes" popover><h2>Theme</h2><div class="stack" id="themelist"></div></div>
+<dialog id="party" aria-labelledby="partyname"></dialog>
 <div id="toast" role="status"></div>
 <script src="qr.js"></script>
 <script src="icons.js"></script>
