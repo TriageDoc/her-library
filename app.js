@@ -1,5 +1,5 @@
 'use strict';
-const METERS = [['funny', 'Funny'], ['adventure', 'Adventure'], ['mystery', 'Mystery'], ['thriller', 'Thriller'], ['magic', 'Magic, myth'], ['characters', 'Characters']];
+const METERS = [['funny', 'Funny', 'Does it make you laugh?'], ['adventure', 'Adventure', 'Is there a quest, a journey or a big challenge?'], ['mystery', 'Mystery', 'Is there a secret or a puzzle to work out?'], ['thriller', 'Thriller', 'Is it hard to stop at the end of a chapter?'], ['magic', 'Magic, myth', 'How much magic, or gods and legends?'], ['characters', 'Characters', 'Do they feel like real people to you?']];
 /* Each genre and the symbol a new series starts with. */
 const GENRES = { 'Fantasy': 'wand', 'Adventure and mystery': 'compass', 'Graphic novel or comic': 'bolt', 'Classic': 'book', 'Myth and epic': 'temple', 'Humour': 'laugh', 'Real life': 'heart', 'Non-fiction': 'bulb', 'Picture book': 'rainbow' };
 const COLOURS = ['#f9c9d9', '#bfe3cd', '#fae0a3', '#cbb8f8', '#fbcfae', '#b9dcf3', '#f7bfb5', '#e0d3fb', '#c6cdfa', '#b5e4df', '#e9dcc6'];
@@ -342,10 +342,10 @@ function drawCard(r) {
   if (lastCard !== b.id) { lastCard = b.id; if (!step) el.focus({ preventScroll: true }); }
 }
 let editing = null;
-function bar(b, m, w) {
+function bar(b, m, w, ask) {
   const her = m === 'rating' ? b.rating : b['her_' + m], his = m === 'rating' ? b.guess : b[m], v = her ?? his;
   const who = her != null ? 'yours' : his != null ? "Claude's guess" : 'no score yet';
-  return `<div class="meter"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-labelledby="l-${m}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output></div>`;
+  return `<div class="meter"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-labelledby="l-${m}" ${ask ? `aria-describedby="q-${m}"` : ''} aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output>${ask ? `<small id="q-${m}">${ask}</small>` : ''}</div>`;
 }
 /** The same meter, small enough for the pinned bar. */
 function miniBar(b, m, w) {
@@ -369,7 +369,7 @@ function card(b) {
 <p style="margin-top:10px"><button type="button" class="chip kind" data-do="kindfind" data-v="${symbol(b)}" title="Show every book of this kind">${icon(symbol(b))}${KINDS[symbol(b)]}</button></p>
 ${b.check ? `<p style="margin-top:10px"><strong>To check:</strong> ${esc(b.check)} <button type="button" class="plain" data-do="checked">Done</button></p>` : ''}
 <h3>Have you read it?</h3><div class="states" role="group">${STATES.map((s) => `<button type="button" data-k="s-${s}" data-do="state" data-v="${s}" ${press(state(b) === s)}>${s}</button>`).join('')}</div>
-<h3>Your ratings</h3>${bar(b, 'rating', 'Overall')}${METERS.map(([m, w]) => bar(b, m, w)).join('')}
+<h3>Your ratings</h3>${bar(b, 'rating', 'Overall')}${METERS.map(([m, w, ask]) => bar(b, m, w, ask)).join('')}
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
 <h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
 <h3>How often?</h3>${readLog(b)}
