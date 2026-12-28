@@ -135,6 +135,7 @@ function status() {
   else if (problem) s = problem;
   else if (link && n) s = `${n} ${n === 1 ? 'change' : 'changes'} waiting to be saved to the sheet${navigator.onLine ? '' : ', once you are online'}.`;
   $('#syncbtn').hidden = !link || !!window.SEED; $('#syncbtn').classList.toggle('busy', busy);
+  $('#sync').classList.toggle('brief', !window.SEED && !problem && navigator.onLine); // gone in a moment, so small screens skip it and nothing jumps
   if ($('#sync').textContent !== s) $('#sync').textContent = s;
   showJobs();
 }
@@ -813,8 +814,8 @@ function wise(text) {
   return Math.min(4, new Set(low.match(BIG)).size * 1.5) + Math.min(3, new Set(low.match(ALL)).size) - names * 2.2 - talk * 1.2 - (t.match(/\?/g) || []).length * 1.5 - (t.match(/!/g) || []).length * .8 - (/\b(i|me|my)\b/.test(low) ? 1 : 0) - (t.length > 200 ? 1 : 0) - (t === t.toUpperCase() ? 3 : 0) - (/\[|\.\.\.|…/.test(t) ? 1 : 0);
 }
 const WISE = 1.5;
-/** Lines from the first look-up (ids with a w) were never scored, so they stay out. */
-const found_ = (q) => q.state === 'wait' && q.text && q.id[0] !== 'w' && db.Books.has(q.book_id);
+/** Lines from the first two look-ups stay out: ids with a w were never scored, and ids with a k could be under the wrong book. */
+const found_ = (q) => q.state === 'wait' && q.text && !'wk'.includes(q.id[0]) && db.Books.has(q.book_id);
 /** Her own quotes always show. A famous one shows once she has read the book, so nothing is given away and nobody has to sort them. */
 const kept_ = (q) => q.text && (q.state === 'hers' || q.state === 'yes' || found_(q) && isRead(db.Books.get(q.book_id)));
 const quotesOf = (id) => [...db.Quotes.values()].filter((q) => q.book_id === id && kept_(q));
@@ -829,7 +830,7 @@ function quoteNow() {
 const mix = (id) => [...id].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261);
 setInterval(() => {
   const p = $('.today-quote p'), q = p && !document.hidden && quoteNow();
-  if (!q || p.dataset.q === q.id) return;
+  if (!q || p.dataset.q === q.id || grab || drag || gliding || pulled) return; // quotes differ in height, so not while a hand is on the shelves
   const turnOver = () => { p.innerHTML = quoteLine(q); p.dataset.q = q.id; move(p, [{ opacity: 0, transform: 'translateY(6px)' }, {}], { duration: 420 }); }, a = move(p, [{}, { opacity: 0, transform: 'translateY(-6px)' }], { duration: 260 });
   if (a) a.onfinish = turnOver; else turnOver();
 }, 5000);
@@ -876,7 +877,7 @@ function pickQuotes(html, b, whole, all) {
     if (h) {
       const level = Number(h.tagName[1]), t = bare(h.textContent.replace(/\[.*?\]/g, '')), other = /^(about|quotes about|external|see also|references|cast|taglines|misattributed|disputed|sources?)\b/.test(t);
       if (whole) { if (level <= deep || !deep) { on = !other; deep = other ? level : 0; } }
-      else if (t === bare(b.title) || t.length > 8 && bare(b.title).endsWith(' ' + t)) { on = true; deep = level; } else if (on && level <= deep) on = false;
+      else if (t === bare(b.title) || t.length > 8 && bare(b.title).endsWith(' ' + t) || bare(b.title).length > 8 && t.endsWith(' ' + bare(b.title))) { on = true; deep = level; } else if (on && level <= deep) on = false;
     } else if (on && el.matches('ul,dl')) for (const li of el.children) {
       const c = li.cloneNode(true); c.querySelectorAll('ul,dl,ol,sup,style').forEach((x) => x.remove());
       const t = c.textContent.replace(/\s+/g, ' ').trim().replace(/^[A-Z][\w .'’]{1,28}:\s+/, '');
@@ -890,6 +891,8 @@ function pickQuotes(html, b, whole, all) {
 }
 const clean = (t) => String(t).replace(/\(.*?\)/g, ' ').replace(/[#<>[\]|{}]/g, ' ').replace(/\s+/g, ' ').trim();
 const placesFor = (b) => [[clean(b.title), true], [clean(b.series), false], [writer(b), false]].filter(([x]) => x);
+/** A title can lead to a page about the whole series. Then only the lines under the book's own heading are from that book. */
+const about = (page, title) => bare(page).includes(bare(title));
 const wikiText = async (t) => (await wiki('action=parse&prop=text&page=' + encodeURIComponent(t))).parse?.text || '';
 /** Which of these names (fifty at most) have a page, and what the page is called. */
 async function wikiPages(names) {
@@ -903,7 +906,7 @@ async function moreQuotes(b) {
   const here = el.firstChild, open = () => el.open && el.firstChild === here; // she may have closed it, or opened something else
   try {
     const real = new Map(await wikiPages([...new Set(placesFor(b).map(([x]) => x))])), out = [], have = new Set(quotesOf(b.id).map((q) => plain(q.text)));
-    for (const [x, whole] of placesFor(b)) if (real.has(x) && open()) out.push(...pickQuotes(await wikiText(real.get(x)), b, whole, true));
+    for (const [x, whole] of placesFor(b)) if (real.has(x) && open()) out.push(...pickQuotes(await wikiText(real.get(x)), b, whole && about(real.get(x), x), true));
     if (!open()) return;
     const l = [...new Set(out)].filter((t) => !have.has(plain(t))).slice(0, 80);
     page(l.length ? `<p>${l.length} ${l.length === 1 ? 'line' : 'lines'}, the best known and wisest first. Add as many as you like.${isRead(b) ? '' : ' You have not finished this book, so some may give the story away.'}</p><ul class="desk">${l.map((t) => `<li><p>${marks(t)}</p><button type="button" data-do="takequote" data-v="${esc(b.id)}" data-text="${esc(t)}">${icon('plus')}Add</button></li>`).join('')}</ul>` : `<p>Wikiquote has ${have.size ? 'no more lines' : 'no lines'} from this book. You can still type in your own with "Add a quote".</p>`);
@@ -914,7 +917,7 @@ async function seekQuotes() {
   const me = quest = { on: true, t0: Date.now(), note: 'Asking Wikiquote which books it knows…', got: 0 }, show = () => { if (route().view === 'dad' && !typing()) draw(); else showJobs(); };
   show();
   try {
-    const seen = new Set(), l = books().filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
+    const taken = new Set([...db.Quotes.values()].filter((q) => kept_(q) || found_(q)).map((q) => plain(q.text))), seen = new Set(), l = books().filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
     const names = [...new Set(l.flatMap((b) => [clean(b.title), b.series && clean(b.series), writer(b)]).filter(Boolean))], real = new Map(), pages = new Map();
     for (let n = 0; n < names.length && me.on; n += 50) {
       for (const [x, t] of await wikiPages(names.slice(n, n + 50))) real.set(x, t);
@@ -925,8 +928,8 @@ async function seekQuotes() {
       if (!me.on) break;
       me.n = n; me.of = some.length; me.note = `Looking for ${b.title}…`; show();
       let found = [];
-      for (const [x, whole] of placesFor(b)) if (!found.length && real.has(x)) found = pickQuotes(await read(real.get(x)), b, whole);
-      for (const t of found) { const id = 'k' + mix(b.id + t).toString(36); if (db.Quotes.has(id)) continue; write('Quotes', id, { book_id: b.id, text: t, state: 'wait', added: today(), src: 'Wikiquote' }, true); me.got++; }
+      for (const [x, whole] of placesFor(b)) if (!found.length && real.has(x)) found = pickQuotes(await read(real.get(x)), b, whole && about(real.get(x), x));
+      for (const t of found) { const id = mix(b.id + t).toString(36); if (taken.has(plain(t)) || db.Quotes.has('m' + id) || db.Quotes.get('k' + id)?.state === 'no') continue; taken.add(plain(t)); write('Quotes', 'm' + id, { book_id: b.id, text: t, state: 'wait', added: today(), src: 'Wikiquote' }, true); me.got++; }
       if (found.length) save();
     }
     me.note = `${me.on ? 'Done' : 'Stopped'}. ${me.got ? `${me.got} new ${me.got === 1 ? 'quote' : 'quotes'} found.` : 'Nothing new was found.'}`;
@@ -1311,7 +1314,7 @@ const DO = {
   wishcovers: () => { if (scout?.on) { scout.on = false; showJobs(); } else wishCovers(); }, wrongcover: (v) => change('Wishlist', v, { cover: 'none' }, 'Cover taken off.'),
   want: (v) => { const w = db.Wishlist.get(v); change('Wishlist', v, { want: w.want ? null : 1 }, w.want ? 'Back with the others.' : 'One you really want.'); }, wishmood: (v) => { wishGenre = wishGenre === v ? '' : v; draw(); }, addwish: askWish,
   morequotes: (v) => moreQuotes(db.Books.get(v)),
-  takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'k' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
+  takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
   addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => $('#quoting').close(),
   dropquote: (v) => { $('#quoting').close(); change('Quotes', v, { state: 'no' }, 'Quote removed.'); }, quoteoff: () => { store.set('quoteoff', today()); draw(); },
   skipquote: (v) => change('Quotes', v, { state: 'no' }, 'Left out.'),
