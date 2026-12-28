@@ -441,7 +441,7 @@ ${b.blurb ? `<details class="blurb"><summary>What it's about</summary><p>${esc(b
 <p class="soft" style="margin-top:8px">${blankMeters ? 'No scores yet. Tap a bar to give yours.' : "Light bars are Claude's. Tap to change one, and yours shows dark."}${any ? ' Tap your own score again to take it back.' : ''}</p>
 <h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
 <h3>How often?</h3>${readLog(b)}
-<h3>Quotes</h3>${quotesOf(b.id).map((q) => quoteBlock(q)).join('')}<div class="row"><button type="button" data-k="addquote" data-do="addquote" data-v="${esc(b.id)}">${icon('plus')}Add a quote</button>${b.author ? `<button type="button" data-k="morequotes" data-do="morequotes" data-v="${esc(b.id)}">Find more quotes</button>` : ''}</div>
+<h3>Quotes</h3>${quotesOf(b.id).map((q) => quoteBlock(q)).join('')}<div class="row"><button type="button" data-k="addquote" data-do="addquote" data-v="${esc(b.id)}">${icon('plus')}Add a quote</button>${b.author && isRead(b) ? `<button type="button" data-k="morequotes" data-do="morequotes" data-v="${esc(b.id)}">Find more quotes</button>` : ''}</div>
 <h3>Tags</h3><div class="row">${ts.map((t) => `<button type="button" class="chip" data-k="t-${esc(t)}" data-do="tagfind" data-v="${esc(t)}" title="Show every book with this tag">${esc(t)}</button>`).join('')}<button type="button" class="plain" data-k="edittags" data-do="edittags" aria-expanded="${editTags}">${editTags ? 'Done' : ts.length ? 'Change tags' : 'Add tags'}</button></div>
 ${editTags ? `<div>${Object.entries(all).map(([g, l]) => `<p class="soft" style="margin:12px 0 4px">${g}</p><div class="row">${l.map((t) => `<button type="button" class="chip" data-k="e-${esc(t)}" data-do="tag" data-v="${esc(t)}" ${press(ts.includes(t))}>${esc(t)}</button>`).join('')}</div>`).join('')}<form id="newtag" class="row"><input name="tag" maxlength="24" required aria-label="A tag of your own" placeholder="A tag of your own" style="flex:1;width:auto"><button>Add</button></form></div>` : ''}
 <h3>Where it lives</h3><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}. ${esc(b.genre || '')}. ${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Its number comes from the sheet'}.</p>
@@ -817,7 +817,7 @@ const WISE = 1.5;
 /** Lines from the first two look-ups stay out: ids with a w were never scored, and ids with a k could be under the wrong book. */
 const found_ = (q) => q.state === 'wait' && q.text && !'wk'.includes(q.id[0]) && db.Books.has(q.book_id);
 /** Her own quotes always show. A famous one shows once she has read the book, so nothing is given away and nobody has to sort them. */
-const kept_ = (q) => q.text && (q.state === 'hers' || q.state === 'yes' || found_(q) && isRead(db.Books.get(q.book_id)));
+const kept_ = (q) => q.text && (q.state === 'hers' || (q.state === 'yes' && db.Books.has(q.book_id) || found_(q)) && isRead(db.Books.get(q.book_id)));
 const quotesOf = (id) => [...db.Quotes.values()].filter((q) => q.book_id === id && kept_(q));
 const waiting = () => [...db.Quotes.values()].filter((q) => found_(q) && !kept_(q));
 const marks = (t) => `“${esc(String(t).replace(/^["“]+|["”]+$/g, ''))}”`;
@@ -909,7 +909,7 @@ async function moreQuotes(b) {
     for (const [x, whole] of placesFor(b)) if (real.has(x) && open()) out.push(...pickQuotes(await wikiText(real.get(x)), b, whole && about(real.get(x), x), true));
     if (!open()) return;
     const l = [...new Set(out)].filter((t) => !have.has(plain(t))).slice(0, 80);
-    page(l.length ? `<p>${l.length} ${l.length === 1 ? 'line' : 'lines'}, the best known and wisest first. Add as many as you like.${isRead(b) ? '' : ' You have not finished this book, so some may give the story away.'}</p><ul class="desk">${l.map((t) => `<li><p>${marks(t)}</p><button type="button" data-do="takequote" data-v="${esc(b.id)}" data-text="${esc(t)}">${icon('plus')}Add</button></li>`).join('')}</ul>` : `<p>Wikiquote has ${have.size ? 'no more lines' : 'no lines'} from this book. You can still type in your own with "Add a quote".</p>`);
+    page(l.length ? `<p>${l.length} ${l.length === 1 ? 'line' : 'lines'}, the best known and wisest first. Add as many as you like.</p><ul class="desk">${l.map((t) => `<li><p>${marks(t)}</p><button type="button" data-do="takequote" data-v="${esc(b.id)}" data-text="${esc(t)}">${icon('plus')}Add</button></li>`).join('')}</ul>` : `<p>Wikiquote has ${have.size ? 'no more lines' : 'no lines'} from this book. You can still type in your own with "Add a quote".</p>`);
   } catch (x) { if (open()) page(`<p class="error" role="alert">${/^Wikiquote/.test(x.message) ? esc(x.message) : 'Wikiquote could not be reached.'} Try again in a few minutes.</p>`); }
 }
 let quest = null;
@@ -937,11 +937,9 @@ async function seekQuotes() {
   me.on = false; save(); syncSoon(); show();
 }
 function quoteDesk() {
-  const l = waiting().sort((a, b) => a.book_id < b.book_id ? -1 : 1), on = [...db.Quotes.values()].filter((q) => kept_(q) && q.state !== 'hers').length;
-  return `<h3>Famous quotes</h3><p>Looks in <a href="https://en.wikiquote.org" target="_blank" rel="noopener">Wikiquote</a> for famous, wise and deep lines, up to three a book. Many books will have none. There is nothing to sort: a quote joins her wall once she has read the book, so no ending is given away.</p>${quest?.note ? `<p role="status">${esc(quest.note)}</p>` : ''}${on || l.length ? `<p><strong>${on} on her wall. ${l.length} waiting for her to finish the book.</strong></p>` : ''}<p><button type="button" data-k="seek" data-do="seek">${quest?.on ? 'Stop' : 'Look for quotes'}</button></p>${l.length ? `<details data-desk${deskOpen ? ' open' : ''}><summary>Look through the ones waiting, if you like</summary><ul class="desk">${l.slice(0, 40).map((q) => `<li><p>${marks(q.text)}</p><p class="soft">${esc(db.Books.get(q.book_id).title)}</p><button type="button" class="plain" data-k="qn-${esc(q.id)}" data-do="skipquote" data-v="${esc(q.id)}">Leave it out</button></li>`).join('')}</ul>${l.length > 40 ? `<p class="soft">${l.length - 40} more after these.</p>` : ''}</details>` : ''}`;
+  const l = waiting(), on = [...db.Quotes.values()].filter((q) => kept_(q) && q.state !== 'hers').length;
+  return `<h3>Famous quotes</h3><p>Looks in <a href="https://en.wikiquote.org" target="_blank" rel="noopener">Wikiquote</a> for famous, wise and deep lines, up to three a book. Many books will have none. There is nothing to sort: a quote joins her wall once she has read the book, so no ending is given away.</p>${quest?.note ? `<p role="status">${esc(quest.note)}</p>` : ''}${on || l.length ? `<p><strong>${on} on her wall. ${l.length} waiting for her to finish the book.</strong></p>` : ''}<p><button type="button" data-k="seek" data-do="seek">${quest?.on ? 'Stop' : 'Look for quotes'}</button></p>`;
 }
-let deskOpen = false;
-document.addEventListener('toggle', (e) => { if (e.target.matches?.('[data-desk]')) deskOpen = e.target.open; }, true);
 /* ---------- what to read next: my guess, bent towards what her own scores and rereads say ---------- */
 const sized = (b) => { const t = tagsOf(b); return b.pages ? b.pages <= 200 ? 'quick' : b.pages >= 400 ? 'big' : '' : t.includes('Quick read') ? 'quick' : t.includes('Big book') ? 'big' : ''; };
 const traits = (b) => [['s:' + b.series, b.series ? .6 : 0], ['a:' + writer(b), writer(b) ? .5 : 0], ['k:' + symbol(b), .25], ...tagsOf(b).map((t) => ['t:' + t, .15])];
@@ -1317,7 +1315,6 @@ const DO = {
   takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
   addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => $('#quoting').close(),
   dropquote: (v) => { $('#quoting').close(); change('Quotes', v, { state: 'no' }, 'Quote removed.'); }, quoteoff: () => { store.set('quoteoff', today()); draw(); },
-  skipquote: (v) => change('Quotes', v, { state: 'no' }, 'Left out.'),
   seek: () => { if (quest?.on) quest.on = false; else seekQuotes(); },
   collect: () => { if (dig?.on) { dig.on = false; dig.note = 'Stopped. Press the button again to carry on.'; draw(); } else collect(); },
   day: (v) => markDay(v), allstamps: () => { everyStamp = !everyStamp; draw(); }, endparty: () => $('#party').close(), toparty: () => { $('#party').close(); go('trophies'); scrollTo(0, 0); }, mistake: () => { $('#party').close(); DO.undo(); },
