@@ -293,6 +293,7 @@ function now() {
     const gap = n && Number.isInteger(b.num) && n.num > b.num + 1 ? `Book ${b.num + 1} isn't on your shelves` : '';
     return `<section class="now" aria-label="Reading now"><button type="button" class="cover" style="${paint(b)}" data-k="now-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="Open ${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span></button>
 <div class="playing"><h2>Reading now</h2><p><strong>${esc(b.title)}</strong></p><p class="soft">${esc([b.series && b.series + (b.num != null ? ' ' + b.num : ''), b.author].filter(Boolean).join(', '))}</p><div class="row"><button type="button" class="main" data-k="fin-${esc(b.id)}" data-do="finish" data-v="${esc(b.id)}">${icon('check')}I finished it</button>${row.length > 1 ? `<button type="button" class="plain" data-k="all-${esc(b.id)}" data-do="seriesfind" data-v="${esc(b.series)}">${row.filter((x) => state(x) === 'Read').length} of ${row.length} read</button>` : ''}</div></div>
+<div class="rates" role="group" aria-label="What it's like">${miniBar(b, 'rating', 'Overall')}${METERS.map(([m, w]) => miniBar(b, m, w)).join('')}</div>
 <div class="next"><h2>Next${gap ? `<span>: ${esc(gap)}</span>` : ''}</h2>${n ? `<div class="queue">${queue.map((x) => `<button type="button" class="cover small ${state(x)}" style="${paint(x)}" data-k="nx-${esc(x.id)}" data-do="open" data-v="${esc(x.id)}" aria-label="${esc(x.num)}. ${esc(x.title)}, shelf ${esc(shortShelf(x.shelf))}" title="${esc(x.title)}"><b>${esc(x.num)}</b><span>${esc(spineWords(x, row))}</span></button>`).join('')}</div>` : `<p class="soft">${b.series ? 'Last one on your shelves' : 'Stands on its own'}</p>`}</div></section>`;
   }).join('')}</div>`;
 }
@@ -321,7 +322,12 @@ let editing = null;
 function bar(b, m, w) {
   const her = m === 'rating' ? b.rating : b['her_' + m], his = m === 'rating' ? b.guess : b[m], v = her ?? his;
   const who = her != null ? 'yours' : his != null ? "Claude's guess" : 'no score yet';
-  return `<div class="meter"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-m="${m}" aria-labelledby="l-${m}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output></div>`;
+  return `<div class="meter"><span id="l-${m}">${w}</span><div class="bar" role="slider" tabindex="0" data-k="m-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-labelledby="l-${m}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div><output>${v ?? '–'}</output></div>`;
+}
+/** The same meter, small enough for the pinned bar. */
+function miniBar(b, m, w) {
+  const her = m === 'rating' ? b.rating : b['her_' + m], v = val(b, m), who = her != null ? 'yours' : v != null ? "Claude's guess" : 'no score yet';
+  return `<div class="bar mini" role="slider" tabindex="0" data-k="d-${esc(b.id)}-${m}" data-b="${esc(b.id)}" data-m="${m}" aria-label="${w}" aria-valuemin="0" aria-valuemax="10" aria-valuenow="${v ?? 0}" aria-valuetext="${v == null ? who : `${v} out of 10, ${who}`}"><span>${w}</span><output>${v ?? '–'}</output><i><b class="${her != null ? 'h' : 'c'}" style="width:${(v ?? 0) * 10}%"></b></i></div>`;
 }
 const times = (n) => n === 1 ? 'once' : n === 2 ? 'twice' : n ? `${n} times` : 'not yet';
 const niceDate = (d) => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -399,11 +405,11 @@ ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="n
 const go = (h) => { if (location.hash === '#' + h) draw(); else location.hash = h; };
 const current = () => db.Books.get(route().id);
 const toggle = (l, v) => l.includes(v) ? l.filter((x) => x !== v) : [...l, v];
-function score(m, n, from = (val(current(), m) ?? 0) * 10) {
-  const b = current(), k = m === 'rating' ? 'rating' : 'her_' + m, w = label(m);
+function score(b, m, n, from = (val(b, m) ?? 0) * 10) {
+  const k = m === 'rating' ? 'rating' : 'her_' + m, w = label(m);
   if (n === b[k]) n = null;
   change('Books', b.id, { [k]: n }, n == null ? `${w}: your score is taken back.` : `${w}: ${n} out of 10.`);
-  move($(`.bar[data-m="${m}"] b`), [{ width: from + '%' }, {}], { duration: 420 });
+  document.querySelectorAll(`.bar[data-b="${CSS.escape(b.id)}"][data-m="${m}"] b`).forEach((el) => move(el, [{ width: from + '%' }, {}], { duration: 420 }));
 }
 function setFit(n) {
   const b = current(), at = Number($('[data-k=fit]').value), t0 = performance.now();
@@ -513,16 +519,16 @@ const DO = {
 };
 /* Dragging along a meter fills it under her finger, and letting go settles on the nearest whole score. */
 let drag = null, dragged = -1e9;
-const scoreAt = (bar, e) => { const r = bar.getBoundingClientRect(), p = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); return [p * 100, Math.max(1, Math.ceil(p * 10))]; };
+const scoreAt = (bar, e) => { const r = $('i', bar).getBoundingClientRect(), p = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); return [p * 100, Math.max(1, Math.ceil(p * 10))]; };
 document.addEventListener('pointerdown', (e) => { const bar = e.target.closest?.('.bar'); drag = bar && e.isPrimary && !e.button ? { bar, x: e.clientX } : null; });
 document.addEventListener('pointermove', (e) => {
   if (!drag || !e.isPrimary || (!drag.on && Math.abs(e.clientX - drag.x) < 5)) return;
   if (!drag.on) { drag.on = true; drag.bar.setPointerCapture(e.pointerId); }
   const [p, n] = scoreAt(drag.bar, e), b = $('b', drag.bar);
-  b.className = 'h'; b.style.width = p + '%'; drag.bar.nextElementSibling.textContent = n;
+  b.className = 'h'; b.style.width = p + '%'; ($('output', drag.bar) || drag.bar.nextElementSibling).textContent = n;
 });
 document.addEventListener('pointerup', (e) => {
-  if (drag?.on && drag.bar.isConnected) { const m = drag.bar.dataset.m, [p, n] = scoreAt(drag.bar, e), b = current(); dragged = performance.now(); if (n === (m === 'rating' ? b.rating : b['her_' + m])) draw(); else score(m, n, p); }
+  if (drag?.on && drag.bar.isConnected) { const m = drag.bar.dataset.m, [p, n] = scoreAt(drag.bar, e), b = db.Books.get(drag.bar.dataset.b); dragged = performance.now(); if (n === (m === 'rating' ? b.rating : b['her_' + m])) draw(); else score(b, m, n, p); }
   drag = null;
 });
 document.addEventListener('pointercancel', () => { if (drag?.on) draw(); drag = null; });
@@ -546,7 +552,7 @@ document.addEventListener('click', (e) => {
   // tapping the middle of an unset slider moves nothing, so only a click tells us
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
   const bar = e.target.closest('.bar');
-  if (bar) { if (performance.now() - dragged > 80) score(bar.dataset.m, scoreAt(bar, e)[1]); return; }
+  if (bar) { if (performance.now() - dragged > 80) score(db.Books.get(bar.dataset.b), bar.dataset.m, scoreAt(bar, e)[1]); return; }
   const b = e.target.closest('[data-do]');
   if (b) DO[b.dataset.do](b.dataset.v);
 });
@@ -570,9 +576,9 @@ document.addEventListener('keydown', (e) => {
   const bar = e.target.closest?.('.bar'), sp = e.target.closest?.('.spine');
   if (step && e.target.dataset?.k === 'fit') { e.preventDefault(); return setFit(Math.min(5, Math.max(1, (current().fit ?? 3) + step))); }
   if (bar && (step || e.key === 'Delete' || e.key === 'Backspace')) {
-    e.preventDefault(); const b = current(), m = bar.dataset.m, k = m === 'rating' ? 'rating' : 'her_' + m;
-    if (!step) { if (b[k] != null) score(m, b[k]); return; }
-    const n = Math.min(10, Math.max(0, (val(b, m) ?? 0) + step)); if (n !== b[k]) score(m, n);
+    e.preventDefault(); const b = db.Books.get(bar.dataset.b), m = bar.dataset.m, k = m === 'rating' ? 'rating' : 'her_' + m;
+    if (!step) { if (b[k] != null) score(b, m, b[k]); return; }
+    const n = Math.min(10, Math.max(0, (val(b, m) ?? 0) + step)); if (n !== b[k]) score(b, m, n);
   } else if (sp && step) { e.preventDefault(); const n = step > 0 ? sp.nextElementSibling : sp.previousElementSibling; if (n) { sp.tabIndex = -1; n.tabIndex = 0; n.focus(); } }
   else if (e.key === 'Escape' && route().id && !editing) DO.close();
 });
