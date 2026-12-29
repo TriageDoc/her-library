@@ -92,7 +92,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished', 'felt'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Trips: ['name', 'days', 'leaves', 'books', 'packed', 'stage', 'home', 'done'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src', 'fave', 'pin'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished', 'felt'], Series: ['code', 'symbol', 'colour', 'badge', 'size', 'track'], Gaps: ['series', 'num', 'title', 'soon', 'state'], Days: ['read'], Trips: ['name', 'days', 'leaves', 'books', 'packed', 'stage', 'home', 'done'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src', 'fave', 'pin'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -267,7 +267,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add', 'trips', 'year', 'wall'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add', 'trips', 'year', 'wall', 'series'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -288,7 +288,7 @@ function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
   document.querySelectorAll('.leaving').forEach((n) => n.remove());
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
-  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + (r.view === 'wall' ? 'shelves' : r.view));
+  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + ({ wall: 'shelves', series: 'wishlist' }[r.view] || r.view));
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'covers') $('#main').innerHTML = covers();
@@ -297,6 +297,7 @@ function draw() {
   else if (r.view === 'quotes') $('#main').innerHTML = quotes();
   else if (r.view === 'trophies') $('#main').innerHTML = trophies();
   else if (r.view === 'wall') $('#main').innerHTML = wallPage();
+  else if (r.view === 'series') $('#main').innerHTML = seriesPage();
   else if (r.view === 'trips') $('#main').innerHTML = trips();
   else if (r.view === 'year') $('#main').innerHTML = yearPage();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
@@ -457,7 +458,7 @@ ${facts(b)}
 <h3>Something wrong?</h3><button type="button" data-do="edit">Change the details</button>`;
 }
 function form(b) {
-  const x = b || { genre: 'Fantasy', state: 'Unread', shelf: '', title: arrived?.title, author: arrived?.author };
+  const x = b || { genre: 'Fantasy', state: 'Unread', shelf: '', title: arrived?.title, author: arrived?.author, series: arrived?.series, num: arrived?.num };
   return `<form id="edit"><h2>${b ? 'Change the details' : 'Add a book'}</h2><label>Title<input name="title" required maxlength="200" value="${esc(x.title)}"></label><label>Author<input name="author" maxlength="200" value="${esc(x.author)}"></label>
 <label>Series<input name="series" list="serieslist" maxlength="120" value="${esc(x.series)}" placeholder="Leave empty if it has none"></label><datalist id="serieslist">${seriesNames().map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
 <div class="two"><label>Number in series<input name="num" type="number" min="0" step="any" value="${esc(x.num)}"></label><label>Shelf<select name="shelf">${options([['', 'No shelf yet'], ...shelfCodes().map((s) => [s, shortShelf(s)])], x.shelf || '')}</select></label></div>
@@ -1172,8 +1173,44 @@ function wishTile(w) {
 function wishlist() {
   const l = [...db.Wishlist.values()].filter(wished), hot = l.filter((w) => w.want);
   const show = (m) => !wishGenre || (m[wishGenre] ?? 0) >= 8, part = (w, x) => x.length ? `<h2>${w} <small>${x.length}</small></h2><ul class="wishes">${x.sort((a, b) => (b.want || 0) - (a.want || 0) || (b.match || 0) - (a.match || 0) || a.title.localeCompare(b.title)).map(wishTile).join('')}</ul>` : '';
-  return `<section class="wishpage"><div class="tools"><h2>Wishlist <small>${count(l.length)}${hot.length ? `, ${hot.length} you really want` : ''}</small></h2><button type="button" class="main" data-k="addwish" data-do="addwish">${icon('plus')}Add a wish</button></div>${!scout?.on && l.some((w) => !w.cover) ? `<p style="margin-bottom:12px"><button type="button" data-k="wishcovers" data-do="wishcovers">Find the covers</button></p>` : ''}<div class="row">${METERS.map(([m, w]) => `<button type="button" class="chip" data-k="wg-${m}" data-do="wishmood" data-v="${m}" ${press(wishGenre === m)}>${w}</button>`).join('')}</div>
+  return `<section class="wishpage"><div class="tools"><h2>Wishlist <small>${count(l.length)}${hot.length ? `, ${hot.length} you really want` : ''}</small></h2><button type="button" class="main" data-k="addwish" data-do="addwish">${icon('plus')}Add a wish</button></div><p style="margin-bottom:12px"><a class="button" href="#series">Complete the series</a></p>${!scout?.on && l.some((w) => !w.cover) ? `<p style="margin-bottom:12px"><button type="button" data-k="wishcovers" data-do="wishcovers">Find the covers</button></p>` : ''}<div class="row">${METERS.map(([m, w]) => `<button type="button" class="chip" data-k="wg-${m}" data-do="wishmood" data-v="${m}" ${press(wishGenre === m)}>${w}</button>`).join('')}</div>
 ${WISH.map(([s, w]) => part(w, l.filter((x) => x.status === s && show(x)))).join('') || '<p class="soft">Nothing here yet. Add the first book you would love to have.</p>'}</section>`;
+}
+/* ---------- complete the series: numbered series only, and never picture books ---------- */
+const seriesId = (name) => seriesRow(name)?.id || 'x' + mix(name).toString(36), gapId = (name, n) => `${seriesId(name)}:${n}`;
+const tracked = (name, l) => { const t = seriesRow(name)?.track; return t ? t === 'yes' : l[0].genre !== 'Picture book'; };
+const WAITS = { gap: 'Not on the shelf', way: 'On the way', wish: 'On the wishlist', soon: 'Not out yet', cant: 'Cannot be found', no: 'Not needed' };
+/** One series, book by book: hers, or why not. */
+function runOf(name) {
+  const own = inOrder(name), size = String(seriesRow(name)?.size || ''), rows = new Map([...db.Gaps.values()].filter((g) => g.series === name).map((g) => [Number(g.num), g])), have = new Map(own.map((b) => [Number(b.num), b]));
+  const nums = new Set([...have.keys(), ...rows.keys()]); for (let i = 1, end = Math.min(300, Math.max(parseInt(size) || 0, ...[...have.keys()].map(Math.floor))); i <= end; i++) nums.add(i);
+  const l = [...nums].filter((n) => n > 0).sort((a, b) => a - b).map((n) => {
+    const b = have.get(n), g = rows.get(n), w = !b && [...db.Wishlist.values()].find((x) => wished(x) && plain(x.title) === plain(g?.title || `${name}, book ${n}`));
+    return { n, b, g, w, is: b ? 'own' : g?.state === 'no' ? 'no' : w?.status === 'In cart' ? 'way' : w?.status === 'Upcoming' || g?.soon === 'soon' || g?.soon > today() ? 'soon' : w ? 'wish' : g?.state === 'cant' ? 'cant' : 'gap' };
+  });
+  return { name, l, size, own: own.length, left: l.filter((x) => !['own', 'no', 'soon'].includes(x.is)).length, soon: l.filter((x) => x.is === 'soon').length };
+}
+const allRuns = () => seriesNames().map((n) => [n, inOrder(n)]).filter(([, l]) => l.length);
+function seriesPage() {
+  const all = allRuns(), runs = all.filter(([n, l]) => tracked(n, l)).map(([n]) => runOf(n)), off = all.filter(([n, l]) => !tracked(n, l)), open = runs.filter((r) => r.left || r.soon).sort((a, b) => !a.left - !b.left || a.left - b.left || a.name.localeCompare(b.name)), done = runs.filter((r) => !r.left && !r.soon), left = open.reduce((n, r) => n + r.left, 0);
+  return `<section class="wishpage runs"><h2>Complete the series <small>${left ? `${count(left)} to find` : 'nothing to find'}</small></h2><p class="key">${[['own', 'Here'], ['gap', 'Not on the shelf'], ['way', 'On the way'], ['soon', 'Not out yet']].map(([k, w]) => `<span><i class="num ${k}"></i>${w}</span>`).join('')}</p>
+${open.map((r) => `<article class="run" style="--g:${tint(inOrder(r.name)[0])}"><div><h3>${esc(r.name)}</h3><p class="soft">${[r.left ? `${r.left} to find` : 'Up to date', r.soon ? `${r.soon} not out yet` : ''].filter(Boolean).join(', ')}</p><button type="button" class="plain" data-k="track-${esc(r.name)}" data-do="track" data-v="${esc(r.name)}" aria-label="Stop tracking ${esc(r.name)}">Stop tracking</button></div>
+<div class="nums">${r.l.map((x) => { const words = `Book ${x.n}${x.b || x.g?.title ? `, ${esc(x.b?.title || x.g.title)}` : ''}${x.b ? '' : `: ${WAITS[x.is].toLowerCase()}`}`; return `<button type="button" class="num ${x.is}" data-k="num-${esc(r.name)}-${x.n}" data-do="${x.b ? 'hers' : 'gap'}" data-v="${esc(x.b ? x.b.id : `${x.n}|${r.name}`)}" title="${words}" aria-label="${words}">${x.n}</button>`; }).join('')}</div></article>`).join('') || '<p class="soft">Every series you are tracking is all here.</p>'}
+${done.length ? `<h2>All here <small>${done.length} series</small></h2><ul class="allhere">${done.map((r) => `<li><strong>${esc(r.name)}</strong><span class="soft">${r.size && !r.size.endsWith('+') ? `All ${r.size}` : `${count(r.own)} so far`}</span></li>`).join('')}</ul>` : ''}
+${off.length ? `<h2>Not tracked <small>${off.length} series</small></h2><ul class="allhere">${off.map(([n]) => `<li><strong>${esc(n)}</strong><button type="button" data-k="track-${esc(n)}" data-do="track" data-v="${esc(n)}" aria-label="Track ${esc(n)}">Track</button></li>`).join('')}</ul>` : ''}</section>`;
+}
+const gapAt = (v) => { const [n, ...rest] = v.split('|'), name = rest.join('|'); return { name, x: runOf(name).l.find((y) => y.n === Number(n)) }; };
+function openGap(v) {
+  const { name, x } = gapAt(v), el = $('#quoting'), by = inOrder(name)[0].author || '', title = x.g?.title, q = encodeURIComponent(`${title || `${name} ${x.n}`} ${writer({ author: by })}`), b = (to, words, c = '') => `<button type="button"${c} data-do="gapis" data-v="${esc(v)}" data-to="${to}">${words}</button>`;
+  el.innerHTML = `<h2 id="quotingname">${esc(title || `Book ${x.n}`)}</h2><p class="soft">${esc(name)}, book ${x.n}. ${WAITS[x.is]}.${/^\d{4}-\d\d-\d\d$/.test(x.g?.soon || '') && x.is === 'soon' ? ` Due ${niceDate(x.g.soon)}.` : ''}</p><p class="look"><a href="https://www.amazon.in/s?k=${q}&i=stripbooks" target="_blank" rel="noopener">Amazon</a><a href="https://www.goodreads.com/search?q=${q}" target="_blank" rel="noopener">Goodreads</a></p>
+<div class="row">${b('found', x.is === 'way' ? 'It has arrived' : 'Found it', ' class="main"')}${x.w ? '' : b('wish', 'Add to wishlist')}${x.g?.state ? b('', 'Look for it again') : (x.w ? '' : b('cant', "Can't get it")) + b('no', "Don't need it")}<button type="button" class="plain" data-do="endquote">Close</button></div>`;
+  el.showModal();
+}
+function gapIs(v, to) {
+  const { name, x } = gapAt(v), title = x.g?.title || `${name}, book ${x.n}`, author = inOrder(name)[0].author; $('#quoting').close();
+  if (to === 'found') { if (x.w) moveWish(x.w.id, 'Got it'); arrived = { ...x.w, title: x.g?.title, author, series: name, num: x.n }; return go('add'); }
+  if (to === 'wish') { change('Wishlist', 'x' + crypto.randomUUID(), { title, author, type: 'Single book', status: x.is === 'soon' ? 'Upcoming' : 'To buy', notes: `${name}, book ${x.n}` }, `${title} is on the wishlist.`); return wishCovers(); }
+  change('Gaps', gapId(name, x.n), { series: name, num: x.n, state: to || null }, to === 'no' ? 'Not needed, so it no longer counts.' : to ? 'Marked as one you cannot get.' : 'Back on the list to find.');
 }
 /** Her own words at the end of a book, if she feels like it. They come back to her a year later. */
 function askFelt(id) {
@@ -1209,7 +1246,7 @@ function askWish() {
 function moveWish(id, s) {
   const w = db.Wishlist.get(id);
   change('Wishlist', id, { status: s }, s === 'Got it' ? `${w.title} has arrived. Give it a shelf.` : s === 'Dropped' ? `${w.title} is off the wishlist.` : `Moved to ${WISH.find(([x]) => x === s)[1].toLowerCase()}.`);
-  if (s === 'Got it') { arrived = w; go('add'); }
+  if (s === 'Got it') { const g = [...db.Gaps.values()].find((x) => x.title && plain(x.title) === plain(w.title)); arrived = { ...w, series: g?.series, num: g && Number(g.num) }; go('add'); }
 }
 let arrived = null; // a wish that has come true, on its way to a shelf
 /* ---------- linking devices and backups ---------- */
@@ -1277,6 +1314,12 @@ function readScores(text) {
       if (w) rows.push(['Wishlist', w.id, { type: n === '1' ? 'Single book' : 'Series', books: n }]);
       wishes = true; continue;
     }
+    if (/^(gap|size|track)\|/.test(line)) { // what a numbered series holds, book by book
+      const [kind, name, a, title, soon] = line.split('|').map((x) => x.trim());
+      if (!seriesNames().includes(name) || !(kind === 'gap' ? Number(a) > 0 : kind === 'size' ? /^\d{1,3}\+?$/.test(a || '') : /^(yes|no)$/.test(a || ''))) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
+      rows.push(kind === 'gap' ? ['Gaps', gapId(name, Number(a)), { series: name, num: Number(a), title: title || null, soon: soon || null }] : ['Series', seriesId(name), { name, [kind]: a }]);
+      continue;
+    }
     const [sid, name, pic] = line.split('|'), row = db.Series.get(sid);
     if (row?.name === name && PICS2.has(pic)) { rows.push(['Series', sid, { badge: pic }]); continue; }
     const [id, title, six, guess, tags = ''] = line.split('|'), b = db.Books.get(id), n = (six || '').split(' ').map(Number), g = Number(guess), t = split(tags);
@@ -1289,12 +1332,12 @@ function readScores(text) {
   return rows;
 }
 /* ---------- the whole library as an Excel file, made here without the internet ---------- */
-const HEADS = { id: 'Id', no: 'Sticker number', num: 'Book in series', genre: 'Kind', state: 'Read or not', before: 'Times read before the app', rating: 'Her overall', guess: "Claude's overall", isbn: 'ISBN', blurb: 'Description', stars_apple: 'Apple Books rating', votes_apple: 'Apple Books ratings, how many', stars_open: 'Open Library rating', votes_open: 'Open Library ratings, how many', fit: 'Right for her', status: 'Where it is', check: 'To check', tags: 'Tags', book_id: 'Book', why: 'Why she likes it', felt: 'How it felt', src: 'Source', fave: 'Favourite', pin: 'On her wall at', got: 'Earned on', match: 'Suits her', want: 'Hearted', books: 'Books in series', symbol: 'Symbol', review_age: 'Age to review' };
+const HEADS = { id: 'Id', no: 'Sticker number', num: 'Book in series', genre: 'Kind', state: 'Read or not', before: 'Times read before the app', rating: 'Her overall', guess: "Claude's overall", isbn: 'ISBN', blurb: 'Description', stars_apple: 'Apple Books rating', votes_apple: 'Apple Books ratings, how many', stars_open: 'Open Library rating', votes_open: 'Open Library ratings, how many', fit: 'Right for her', status: 'Where it is', check: 'To check', tags: 'Tags', book_id: 'Book', why: 'Why she likes it', felt: 'How it felt', soon: 'Comes out', size: 'Books in the series', track: 'Tracked', src: 'Source', fave: 'Favourite', pin: 'On her wall at', got: 'Earned on', match: 'Suits her', want: 'Hearted', books: 'Books in series', symbol: 'Symbol', review_age: 'Age to review' };
 for (const [m, name] of METERS) { HEADS[m] = `${name}, Claude`; HEADS['her_' + m] = `${name}, hers`; }
 const headOf = (k) => HEADS[k] || (k[0].toUpperCase() + k.slice(1)).replace(/_/g, ' ');
 /** [sheet name, headings, rows] for everything the library holds. */
 function tables() {
-  const SHEETS = { Books: 'Books', Reads: 'Reading log', Wishlist: 'Wishlist', Series: 'Series', Quotes: 'Quotes', Badges: 'Badges', Days: 'Reading days', Trips: 'Trips', Loans: 'Loans', ACK: 'Amar Chitra Katha' }, out = [];
+  const SHEETS = { Books: 'Books', Reads: 'Reading log', Wishlist: 'Wishlist', Series: 'Series', Quotes: 'Quotes', Badges: 'Badges', Days: 'Reading days', Trips: 'Trips', Loans: 'Loans', Gaps: 'Series books', ACK: 'Amar Chitra Katha' }, out = [];
   for (const [t, name] of Object.entries(SHEETS)) {
     // as she sees it: no quotes from unread books, no badges still to come
     const l = [...(db[t]?.values() || [])].filter((r) => t === 'Quotes' ? kept_(r) : t === 'Badges' ? r.got : true); if (!l.length) continue;
@@ -1570,6 +1613,7 @@ const DO = {
   triptick: (v) => { const t = openTrip(), f = t.stage === 'home' ? 'home' : 'packed', on = !split(t[f]).includes(v); setTrip(f, v, on, on ? f === 'home' ? 'Back home.' : 'Packed.' : 'Not yet.'); },
   tripstage: (v) => change('Trips', openTrip().id, { stage: v || null }, v ? 'Tick each book as it goes back on its shelf.' : 'Still travelling.'), tripdone: () => change('Trips', openTrip().id, { done: today() }, 'Welcome home.'), tripdrop: () => change('Trips', openTrip().id, { name: null }, 'The trip is called off.'),
   felt: askFelt, feltoff: () => { store.set('feltoff', today()); draw(); },
+  gap: openGap, hers: (v) => go('shelves/' + encodeURIComponent(v)), gapis: (v, e) => gapIs(v, e.target.closest('button').dataset.to), track: (v) => { const on = tracked(v, inOrder(v)); change('Series', seriesId(v), { name: v, track: on ? 'no' : 'yes' }, on ? `${v} is no longer tracked.` : `${v} is tracked again.`); },
   movewish: (v, e) => moveWish(v, e.target.closest('button').dataset.to),
   morequotes: (v) => moreQuotes(db.Books.get(v)),
   takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
@@ -1895,7 +1939,7 @@ document.addEventListener('submit', async (e) => {
   else if (t.id === 'feltform') { if ((d.felt || '') !== (db.Reads.get(t.dataset.id).felt || '')) change('Reads', t.dataset.id, { felt: d.felt || null }, d.felt ? 'Kept with the book.' : 'Taken away.'); $('#quoting').close(); }
   else if (t.id === 'wishform') { if (!d.title) return; change('Wishlist', 'x' + crypto.randomUUID(), { title: d.title, author: d.author || null, notes: d.notes || null, type: Number(d.books) > 1 ? 'Series' : d.type, books: Number(d.books) > 1 ? d.books : null, status: d.status, want: d.status === 'To buy' ? 1 : null }); $('#quoting').close(); say('On your wishlist.'); wishCovers(); }
   else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
-  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows); const late = rows.filter(([k, id]) => k === 'Quotes' && !kept_(db.Quotes.get(id))).length; say(rows[0][0] === 'Quotes' ? `Added ${rows.length} ${rows.length === 1 ? 'quote' : 'quotes'}.${late ? ` ${late} will show once the book is read.` : ''}` : `Added for ${{ Series: `${rows.length} series`, Wishlist: 'the wishlist' }[rows[0][0]] || count(rows.length)}.`); if (rows.some(([k]) => k === 'Wishlist')) wishCovers(); } catch (x) { t.querySelector('.error').textContent = x.message; } }
+  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows); const late = rows.filter(([k, id]) => k === 'Quotes' && !kept_(db.Quotes.get(id))).length; say(rows.some(([k]) => k === 'Gaps') ? 'The series are up to date.' : rows[0][0] === 'Quotes' ? `Added ${rows.length} ${rows.length === 1 ? 'quote' : 'quotes'}.${late ? ` ${late} will show once the book is read.` : ''}` : `Added for ${{ Series: `${rows.length} series`, Wishlist: 'the wishlist' }[rows[0][0]] || count(rows.length)}.`); if (rows.some(([k]) => k === 'Wishlist')) wishCovers(); } catch (x) { t.querySelector('.error').textContent = x.message; } }
   else if (t.id === 'askquotes') {
     const words = quotePrompt(d.what), err = t.querySelector('.error'); err.textContent = words ? '' : 'Pick a series or a book from the list.'; if (!words) return;
     try { await navigator.clipboard.writeText(words); say('Copied. Now paste it into Claude.'); }
