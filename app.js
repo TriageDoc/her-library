@@ -28,11 +28,14 @@ let queue = store.get('queue') || [];  // changes the sheet has not confirmed ye
 let db = null;                         // {Books: Map(id -> row), ...}
 let heads = {};
 
+/** Scores and colours go into the page as they are, so only numbers get in, whatever the sheet says. */
+const NUMBER = /^(days|pages|(her_)?(funny|adventure|mystery|thriller|magic|characters)|before|fit|colour|rating|guess|match)$/;
+const checked = (f, v) => !NUMBER.test(f) || v == null ? v : v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
 function load(data) {
   db = {}; heads = {};
   for (const [name, t] of Object.entries(data)) {
     heads[name] = t.h;
-    db[name] = new Map(t.r.map((r) => { const o = Object.fromEntries(t.h.map((h, i) => [h, r[i] ?? null])); return [String(o.id), o]; }));
+    db[name] = new Map(t.r.map((r) => { const o = Object.fromEntries(t.h.map((h, i) => [h, checked(h, r[i] ?? null)])); return [String(o.id), o]; }));
   }
   // what the sheet has not added yet is still kept here
   for (const [name, cols] of Object.entries(SCHEMA)) { heads[name] = [...new Set([...(heads[name] || ['id']), ...cols])]; db[name] ||= new Map(); }
@@ -42,7 +45,7 @@ function put(c) {
   const t = db[c.t];
   if (!t) return;
   if (!t.has(c.id)) t.set(c.id, { id: c.id });
-  t.get(c.id)[c.f] = c.v;
+  t.get(c.id)[c.f] = checked(c.f, c.v);
 }
 function save() {
   const data = {};
@@ -89,7 +92,7 @@ const typing = () => !!document.activeElement?.matches('input:not([type=search])
 document.addEventListener('focusout', () => setTimeout(() => { if (stale && !typing()) { stale = false; draw(); } }));
 const syncSoon = () => { clearTimeout(timer); timer = setTimeout(sync, 1200); status(); };
 /** Tables and columns the app needs. The sheet adds any that are missing, so its script never has to change. */
-const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src', 'fave'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
+const SCHEMA = { Books: ['before', 'fit', 'symbol', 'colour', 'isbn', 'pages', 'blurb', 'year', 'stars_apple', 'votes_apple', 'stars_open', 'votes_open', 'looked'], Reads: ['book_id', 'started', 'finished', 'felt'], Series: ['code', 'symbol', 'colour', 'badge'], Days: ['read'], Trips: ['name', 'days', 'leaves', 'books', 'packed', 'stage', 'home', 'done'], Quotes: ['book_id', 'text', 'page', 'why', 'state', 'added', 'src', 'fave', 'pin'], Badges: ['name', 'kind', 'got', 'book'], Wishlist: ['title', 'author', 'type', 'status', 'notes', 'match', 'ideal_age', 'funny', 'adventure', 'mystery', 'thriller', 'magic', 'characters', 'tags', 'want', 'cover', 'books'] };
 async function ask(body, to = link) {
   // text/plain keeps this a simple request, which Google's web apps need
   const r = await fetch(to.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ code: to.code, ...body }) });
@@ -264,7 +267,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add', 'trips', 'year', 'wall'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -285,7 +288,7 @@ function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
   document.querySelectorAll('.leaving').forEach((n) => n.remove());
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
-  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + r.view);
+  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + (r.view === 'wall' ? 'shelves' : r.view));
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'covers') $('#main').innerHTML = covers();
@@ -293,6 +296,9 @@ function draw() {
   else if (r.view === 'wishlist') $('#main').innerHTML = wishlist();
   else if (r.view === 'quotes') $('#main').innerHTML = quotes();
   else if (r.view === 'trophies') $('#main').innerHTML = trophies();
+  else if (r.view === 'wall') $('#main').innerHTML = wallPage();
+  else if (r.view === 'trips') $('#main').innerHTML = trips();
+  else if (r.view === 'year') $('#main').innerHTML = yearPage();
   else if (r.view === 'dad') { if (!a?.closest?.('#connect')) $('#main').innerHTML = dad(); }
   else if (r.view === 'add') { if (!$('#edit')) $('#main').innerHTML = `<div class="panel">${form(null)}</div>`; }
   else {
@@ -303,17 +309,17 @@ function draw() {
     $('#filters').innerHTML = tools(); put2('#view', r.view === 'books' ? list() : shelves());
   }
   const name = db?.Settings.get('library_name')?.value || 'Her Library';
-  $('#name').textContent = name; document.title = name;
+  $('#name').hash = store.get('opens') === 'wall' ? 'wall' : 'shelves'; $('#name').textContent = name; document.title = name;
   if (db) { const w = RANKS[step(tally().n, RANKS)]?.[1] || 'Trophies', el = $('#ranklink'); el.hidden = false; el.setAttribute('aria-label', `Trophies. Your rank: ${w}`); $('span', el).textContent = w; }
   for (const el of document.querySelectorAll('.books[data-code]')) { const x = scrolls.find(([code]) => code === el.dataset.code)?.[1] || 0; if (el.scrollLeft !== x) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
-  floor(); rails(); status();
+  floor(); rails(); status(); LINES.draw();
 }
 const welcome = () => `<div class="panel stack"><h2>This library is empty</h2><p>Connect it to the Google Sheet and the books appear here. It takes one link, pasted once.</p><p><a href="#dad">Connect the library</a></p></div>`;
 
-const findBar = () => `<div class="tools"><label class="find">${icon('search')}<input aria-label="Find" type="search" data-k="q" data-in="q" value="${esc(f.q)}" placeholder="Title, series, author or number"></label>
-<button type="button" data-k="panel" data-do="panel" aria-expanded="${panel}">${icon('sliders')}Filters</button></div>`;
+const findBar = () => `<div class="tools"><label class="find">${icon('search')}<input aria-label="Find" type="search" data-k="q" data-in="q" value="${esc(f.q)}" placeholder="Search books"></label>
+<button type="button" data-k="panel" data-do="panel" aria-expanded="${panel}">${icon('sliders')}Filters</button><button type="button" class="towall" data-k="front" data-do="front" data-v="wall" aria-label="Quote wall">${icon('pinned')}<span>Quote wall</span></button></div>`;
 function tools() {
   const n = books().filter((b) => fits(b)).length, on = active();
   return `${panel ? filters() : ''}${on ? `<div class="row count${panel ? ' stuck' : ''}"><p role="status">${n ? count(n) : `Nothing matches. ${esc(loosen())}`}</p><button type="button" class="plain" data-do="clear">Clear all</button>${panel && n ? '<button type="button" class="main" data-k="showthem" data-do="panel">Show them</button>' : ''}</div>` : ''}`;
@@ -350,9 +356,9 @@ function shelves() {
   const hits = (c, r) => on ? books().filter((b) => fits(b) && String(b.shelf).startsWith(c) && (!r || b.shelf.endsWith(r))).length : 0;
   const tag = (w, n) => on ? `${w} (${n})` : w, row = back ? 'B' : 'F', show = wide.matches ? CASES : [cab], rows = (r) => show.reduce((n, c) => n + hits(c, r), 0), every = books();
   const spine = (b, i) => { const words = spineWords(b, every); return `<button type="button" class="spine ${state(b)}${words.length > 11 ? ' long' : ''}${on && !fits(b) ? ' dim' : ''}${timesRead(b) > 2 ? ' loved' : ''}" style="${paint(b)};height:${86 + (String(b.series || b.title).length * 5) % 15}%" data-k="b-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" tabindex="${i ? -1 : 0}"${b.id === sel ? ' aria-current="true"' : ''} aria-label="${esc(b.title)}, ${state(b).toLowerCase()}${timesRead(b) > 2 ? `, read ${times(timesRead(b))}` : ''}">${icon(symbol(b))}<span>${esc(words)}</span><em>${esc(b.num)}</em></button>`; };
-  const tip = store.get('tip') ? quoteStrip() : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
+  const tip = store.get('tip') ? feltStrip() || quoteStrip() : `<div class="tip"><div><p><strong>Hold a shelf</strong> for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span></div></div><button type="button" class="main" data-k="tip" data-do="tip">Got it</button></div>`;
   return `<section aria-label="Bookcase">${tip}<div class="tools">${wide.matches ? '' : seg('cab', cab, CASES.map((c) => [c, tag(PLACES[c], hits(c))]))}${seg('back', row, [['F', tag('Front row', rows('F'))], ['B', tag('Behind it', rows('B'))]])}</div>
-<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="wall"></i><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><i class="shine"></i><div class="rail" aria-hidden="true" hidden><i></i><b></b></div></div>`; }).join('')}</div></div>`).join('')}</div>
+<div class="cases${wide.matches ? ' two-up' : ''}">${show.map((c) => `<div>${wide.matches ? `<h2>${tag(PLACES[c], hits(c))}</h2>` : ''}<div class="case"><i class="crown"></i>${[1, 2, 3, 4, 5].map((n) => { const s = c + n, behind = back !== flipped.has(s), code = `${s}-${behind ? 'B' : 'F'}`, l = onShelf(code); return `<div class="shelf${behind ? ' behind' : ''}" data-shelf="${s}"><i class="wall"></i><i class="lamps"></i><button type="button" class="lab" data-k="flip-${s}" data-do="flip" data-v="${s}" aria-label="Shelf ${s}, ${behind ? 'back' : 'front'} row. Show the ${behind ? 'front' : 'back'} row">${s}<small>${behind ? 'back' : 'front'}</small></button><div class="books" data-code="${code}" role="group" aria-label="${place(code)}">${l.map(spine).join('') || '<p class="none">Nothing listed here yet.</p>'}</div><i class="shine"></i><div class="rail" aria-hidden="true" hidden><i></i></div></div>`; }).join('')}</div></div>`).join('')}</div>
 <p class="soft hint">Hold a shelf for a moment, or tap its name, to see the row behind it.</p><div class="legend"><span><i></i>Read</span><span><i class="r"></i>Reading now</span><span><i class="u"></i>Not read yet</span><span><i class="s"></i>Stopped</span><span><i class="l"></i>Read 3 times or more</span></div></section>`;
 }
 /** The books of a series in order, one of each number. */
@@ -426,7 +432,7 @@ const niceDate = (d) => new Date(d + 'T12:00').toLocaleDateString('en-GB', { day
 function readLog(b) {
   const n = timesRead(b), l = finishes(b);
   return `<div class="times"><span id="l-times">Times read</span><button type="button" data-k="times-less" data-do="times" data-v="-1" aria-label="One fewer"${n <= l.length ? ' disabled' : ''}>−</button><input type="number" inputmode="numeric" min="${l.length}" max="99" data-k="times" aria-labelledby="l-times" value="${n}"><button type="button" data-k="times-more" data-do="times" data-v="1" aria-label="One more">+</button></div>`
-    + (l.length ? `<ul class="log">${l.map((r) => `<li>Finished ${niceDate(r.finished)}<button type="button" class="plain" data-k="u-${esc(r.id)}" data-do="unlog" data-v="${esc(r.id)}" aria-label="Take ${niceDate(r.finished)} off the log">Remove</button></li>`).join('')}</ul>` : '');
+    + (l.length ? `<ul class="log">${l.map((r) => `<li>Finished ${niceDate(r.finished)}<button type="button" class="plain" data-k="u-${esc(r.id)}" data-do="unlog" data-v="${esc(r.id)}" aria-label="Take ${niceDate(r.finished)} off the log">Remove</button>${r.felt ? `<p>${esc(r.felt)}</p>` : ''}<button type="button" class="plain" data-k="f-${esc(r.id)}" data-do="felt" data-v="${esc(r.id)}">${r.felt ? 'Change what you wrote' : 'Write how it felt'}</button></li>`).join('')}</ul>` : '');
 }
 const FITS = ['Too childish', 'A bit young', 'Just right', 'A bit hard', 'Too advanced'];
 const fitBar = (b) => `<div class="fit"><input type="range" min="1" max="5" step="any" data-k="fit" aria-labelledby="l-fit" value="${b.fit ?? 3}"${b.fit ? '' : ' class="unset"'} aria-valuetext="${b.fit ? FITS[b.fit - 1] : 'Not set yet'}"><div class="ends" aria-hidden="true"><span>Too childish</span><span>Just right</span><span>Too advanced</span></div><p>${b.fit ? `<strong>${FITS[b.fit - 1]}</strong> <button type="button" class="plain" data-do="nofit">Clear</button>` : '<span class="soft">Tap to choose</span>'}</p></div>`;
@@ -479,7 +485,7 @@ async function apple(term, more = '') {
     const hear = (e) => { if (e.source === frame.contentWindow) e.data?.results ? end(done, e.data.results) : end(fail, new Error('Apple Books did not answer.')); }, late = setTimeout(() => end(fail, new Error('Apple Books did not answer.')), 15000);
     const url = `https://itunes.apple.com/search?media=ebook&entity=ebook&term=${encodeURIComponent(term)}${more}&callback=got`;
     addEventListener('message', hear); frame.hidden = true; frame.setAttribute('sandbox', 'allow-scripts');
-    frame.srcdoc = `<script>const got=(d)=>parent.postMessage({results:d.results||[]},'*')<\/script><script src="${esc(url)}" onerror="parent.postMessage(0,'*')"><\/script>`;
+    frame.srcdoc = `<script data-u="${esc(url)}">const u=document.currentScript.dataset.u,s=document.createElement('script');window.got=(d)=>parent.postMessage({results:d.results||[]},'*');s.onerror=()=>parent.postMessage(0,'*');s.src=u;document.head.append(s)<\/script>`; // index.html allows exactly this script, by its hash
     document.body.append(frame);
   });
 }
@@ -736,7 +742,7 @@ function trophies() {
     ...fields.map(([g, x]) => [goal(x, LEVELS), x, g]).filter(([z, x]) => z && x).map(([z, x, g]) => ({ left: z[0] - x, now: x, of: z[0], art: seal(`shield ${metal(step(z[0], LEVELS) + 1)}`, GENRES[g]), name: `${z[1]} in ${field(g)}`, tell: HOW.genre(g, x), go: `data-do="goalgenre" data-v="${esc(g)}"` })).sort((a, b) => a.left - b.left).slice(0, 1),
     ...todo.map((s) => ({ left: s.all - s.read, now: s.read, of: s.all, art: seal('coin earned', crest(s.b), tint(s.b)), name: s.name, tell: HOW.todo(s), go: `data-do="seriesfind" data-v="${esc(s.name)}"` })).sort((a, b) => a.left - b.left).slice(0, 1)].sort((a, b) => a.left - b.left);
   const stamps = [...t.read].map((b) => [b, finishes(b)[0]?.finished || '']).sort((a, b) => b[1].localeCompare(a[1]) || String(a[0].series || a[0].title).localeCompare(String(b[0].series || b[0].title)) || a[0].num - b[0].num).map(([b]) => b);
-  return `<section class="trophies" aria-label="Trophies"><div class="podium"><div class="rankbox">${seal('crest', RANKS[Math.max(0, r)][2])}<div><h2>${r < 0 ? 'Your story starts here' : RANKS[r][1]}</h2><p>${count(t.n)} read</p>${up ? `${fill(t.n, t.n, up[0])}<p class="soft">${more(up[0] - t.n)} to ${up[1]}</p>` : '<p class="soft">The highest rank there is.</p>'}</div>
+  return `<section class="trophies" aria-label="Trophies"><p class="row yearlink"><a class="button" href="#year">Your year in books</a></p><div class="podium"><div class="rankbox">${seal('crest', RANKS[Math.max(0, r)][2])}<div><h2>${r < 0 ? 'Your story starts here' : RANKS[r][1]}</h2><p>${count(t.n)} read</p>${up ? `${fill(t.n, t.n, up[0])}<p class="soft">${more(up[0] - t.n)} to ${up[1]}</p>` : '<p class="soft">The highest rank there is.</p>'}</div>
 <ol class="ladder">${RANKS.map(([at, w, k], i) => `<li ${how(HOW.rank(at, t.n))} class="${i > r ? 'locked' : i === r ? 'here' : ''}">${seal('crest', k)}<span>${w}<small>${at === 1 ? 'first book' : `${at} books`}</small></span></li>`).join('')}</ol></div>
 <div class="streakbox${n ? '' : ' cold'}"><h2>${icon('flame')}${n} ${n === 1 ? 'day' : 'days'}</h2><p class="soft">${n ? 'Your reading streak' : 'Read a little today to start a streak'}</p><button type="button" class="main" data-k="today" data-do="day" data-v="${today()}" ${press(days.has(today()))}>${icon(days.has(today()) ? 'check' : 'flame')}${days.has(today()) ? 'Read today' : 'I read today'}</button>
 <div class="week" role="group" aria-label="The last seven days">${week.map((d) => `<button type="button" data-k="day-${d}" data-do="day" data-v="${d}" ${press(days.has(d))} aria-label="${niceDate(d)}, ${days.has(d) ? 'read' : 'not marked'}"><span>${new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short' }).slice(0, 2)}</span>${icon('flame')}</button>`).join('')}</div><p class="soft small">Forgot to tap? Tap the day you read. One missed day a week never breaks a streak.</p></div></div>
@@ -745,49 +751,56 @@ ${near.length ? `<h2>Within reach</h2><div class="near">${near.map((x) => `<butt
 <h2>Old friends</h2><p class="soft">For the books you go back to, again and again.</p><ul class="shields doors">${Object.entries(FRIENDS).map(([k, d]) => { const x = t.friends[k], l = step(x, d[2]), z = goal(x, d[2]); return `<li ${how(HOW.friend(k, x))} class="${l < 0 ? 'locked' : ''}">${seal(`petal ${metal(l + 1)}`, d[1])}<div><strong>${l < 0 ? d[0] : d[2][l][1]}</strong><p>${l < 0 ? d[3] : d[0]}</p><div class="pips" aria-hidden="true">${d[2].map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${x} so far, the top title`}</small></div></li>`; }).join('')}</ul>
 <h2>Worlds</h2><p class="soft">Every world has its own titles to rise through.</p><ul class="shields worlds">${worlds.map(([w, x]) => { const l = step(x, titles(w)), z = goal(x, titles(w)); return `<li ${how(HOW.world(w, x))} class="${l < 0 ? 'locked' : ''}">${seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))}<div><strong>${l < 0 ? 'Not started' : titles(w)[l][1]}</strong><p>${w}</p><div class="pips" aria-hidden="true">${RUNGS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read, the top title`}</small></div></li>`; }).join('')}</ul>
 <h2>Genre badges</h2><ul class="shields">${fields.map(([g, x]) => { const l = step(x, LEVELS), z = goal(x, LEVELS); return `<li ${how(HOW.genre(g, x))} class="${l < 0 ? 'locked' : ''}">${seal(`shield ${metal(l + 1)}`, GENRES[g])}<div><strong>${field(g)}</strong><p>${l < 0 ? 'Not started' : LEVELS[l][1]}</p><div class="pips" aria-hidden="true">${LEVELS.map((_, i) => `<i class="${i <= l ? 'on' : ''}"></i>`).join('')}</div><small>${z ? `${x} of ${z[0]} to ${z[1]}` : `${count(x)} read`}</small></div></li>`; }).join('')}</ul>
-<h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li ${how('For starting this library. There is only one, and it is yours.')}>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li ${how(HOW.series(b, t.series[b.name]))}>${seal(`coin ${b.kind}`, crest(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
+<h2>Series badges <small>${own.length} won</small></h2><ul class="coins">${f0?.kind ? `<li ${how('For starting this library. There is only one, and it is yours.')}>${seal('crest gold', 'feather')}<strong>Founder</strong><small>${niceDate(f0.got)}</small></li>` : ''}${own.map((b) => { const s = t.series[b.name]?.b || { series: b.name, title: b.name }; return `<li ${how(HOW.series(b, t.series[b.name]))} role="button" data-do="seriesbadge" data-v="${esc(b.name)}">${seal(`coin ${esc(b.kind)}`, crest(s), tint(s))}<strong>${esc(b.name)}</strong><small>${b.got ? niceDate(b.got) : 'Legacy'}</small></li>`; }).join('')}</ul>
 ${todo.length ? `<details><summary>${todo.length} still to win</summary><ul class="coins">${todo.map((s) => `<li ${how(HOW.todo(s))} class="locked">${seal('coin', crest(s.b), tint(s.b))}<strong>${esc(s.name)}</strong><small>${s.read} of ${s.all} read</small></li>`).join('')}</ul></details>` : ''}
 <h2>Book stamps <small>${t.n} collected</small></h2><p class="soft">One for every book you finish.</p><div class="album">${stamps.slice(0, everyStamp ? 1e4 : 36).map((b) => `<button type="button" data-k="st-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" data-how="${esc(`${b.title}${finishes(b)[0] ? `, finished ${niceDate(finishes(b)[0].finished)}` : ''}${timesRead(b) > 1 ? `. Read ${times(timesRead(b))}.` : ''}`)}" aria-label="${esc(b.title)}">${stamp(b)}</button>`).join('')}</div>${stamps.length > 36 ? `<p><button type="button" data-k="allstamps" data-do="allstamps">${everyStamp ? 'Show fewer' : `Show all ${stamps.length}`}</button></p>` : ''}</section>`;
 }
-let told = null;
+let told = null, toldAt = 0;
 function tell(el) {
   const box = $('#how'); told = el;
   if (!el?.isConnected) { box.hidden = true; return; }
-  box.textContent = el.dataset.how; box.hidden = false;
+  box.textContent = el.dataset.how; box.hidden = false; toldAt = el.getBoundingClientRect().top;
   const r = ($('.seal,.stamp', el) || el).getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   box.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) + 'px'; box.style.top = (r.top > h + 20 ? r.top - h - 8 : r.bottom + 8) + 'px';
 }
 document.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse') return; const el = e.target.closest?.('[data-how]'); if (el !== told) tell(el); });
 document.addEventListener('focusin', (e) => tell(e.target.closest?.('[data-how]')));
-document.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { const el = e.target.closest?.('li[data-how]'), next = el === told ? null : el; setTimeout(() => tell(next), 30); } });
-document.addEventListener('scroll', () => told && tell(null), true);
+document.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') { const el = e.target.closest?.('li[data-how]:not([data-do])'), next = el === told ? null : el; setTimeout(() => tell(next), 30); } });
+document.addEventListener('scroll', () => { if (told && Math.abs(told.getBoundingClientRect().top - toldAt) > 3) tell(null); }, true);
 /** The prize-giving. The first prize gets the stage, the rest stand beside it. */
 function party(name, prizes, body, slip) {
   const el = $('#party');
   el.innerHTML = `<div class="stage"><i class="rays"></i>${prizes[0]}</div>${prizes.length > 1 ? `<div class="also">${prizes.slice(1, 6).join('')}</div>` : ''}<h2 id="partyname">${esc(name)}</h2>${body}<div class="row"><button type="button" class="main" data-do="endparty" autofocus>Keep going</button><button type="button" data-do="toparty">See my trophies</button></div>${slip ? '<button type="button" class="plain" data-do="mistake">Oops, that was a mistake</button>' : ''}`;
-  if (!el.open) el.showModal();
+  if (!el.open) el.showModal(); LINES.draw();
   move(el, [{ opacity: 0, transform: 'translateY(30px) scale(.94)' }, {}], { duration: 360 });
   move($('.stage > :last-child', el), [{ transform: 'scale(0) rotate(-200deg)' }, { transform: 'scale(1.18) rotate(12deg)', offset: .62 }, { transform: 'scale(.96) rotate(-3deg)', offset: .82 }, {}], { duration: 950, delay: 120, fill: 'backwards', easing: 'cubic-bezier(.3,.7,.3,1)' });
   el.querySelectorAll('.also > *').forEach((x, i) => move(x, [{ opacity: 0, transform: 'scale(.2)' }, { transform: 'scale(1.15)', offset: .7 }, {}], { duration: 420, delay: 700 + i * 130, fill: 'backwards' }));
   el.querySelectorAll('.fill i').forEach((x, i) => move(x, [{ transform: `scaleX(${x.dataset.from / parseFloat(x.style.width) || 0})` }, {}], { duration: 900, delay: 800 + i * 200, fill: 'backwards' }));
   setTimeout(() => cheer(el), 380); fanfare();
 }
+/** Every book of a series she has finished, drawn standing in a row. */
+const seriesLines = (name) => { const l = [...new Map(inOrder(name).map((b) => [b.num ?? b.id, b])).values()]; return l.length > 1 ? LINES.place('row', { titles: l.map((b) => b.title) }, 'Run a finger along them') : ''; };
+function showSeries(name) {
+  const b = db.Badges.get(badgeId(name)), el = $('#quoting');
+  el.innerHTML = `<h2 id="quotingname">${esc(name)}</h2><p class="soft">${esc(HOW.series(b, tally().series[name]))}</p>${seriesLines(name)}<div class="row"><button type="button" class="main" data-do="endquote">Close</button></div>`;
+  el.showModal(); LINES.draw();
+}
 function celebrate(before, rows) {
-  const now = tally(), done = rows.find(([t, , x]) => t === 'Reads' && x.finished), b = done && db.Books.get(done[2].book_id), prizes = [], lines = [];
+  const now = tally(), done = rows.find(([t, , x]) => t === 'Reads' && x.finished), b = done && db.Books.get(done[2].book_id), prizes = [], lines = []; let set = '';
   const rank = step(now.n, RANKS), up = goal(now.n, RANKS);
   if (rank > step(before.n, RANKS)) { prizes.push(seal('crest', RANKS[rank][2])); lines.push(`New rank: ${RANKS[rank][1]}`); }
   const news = rows.filter(([t, , x]) => t === 'Badges' && x.kind in DOORS).map(([, , x]) => x), first = news[0] && db.Books.get(news[0].book);
   for (const x of news) if (x.kind === 'newseries' || x.kind === 'newauthor' || x.kind === 'newpath') { prizes.push(seal('arch l3', x.kind === 'newseries' ? crest(first) : DOORS[x.kind][1], tint(first))); lines.push(x.kind === 'newseries' ? `A new door opens: ${x.name}` : x.kind === 'newauthor' ? `First time reading ${x.name}` : `A path less travelled: ${x.name}`); }
   for (const k in DOORS) { const l = step(now.doors[k], DOORS[k][3]); if (l > step(before.doors[k], DOORS[k][3])) { prizes.push(seal(`arch ${doorMetal(l + 1)}`, DOORS[k][1])); lines.push(`${DOORS[k][0]}: you are now ${DOORS[k][3][l][1]}`); } }
   for (const k in FRIENDS) { const l = step(now.friends[k], FRIENDS[k][2]); if (l > step(before.friends[k], FRIENDS[k][2])) { prizes.push(seal(`petal ${metal(l + 1)}`, FRIENDS[k][1])); lines.push(`${FRIENDS[k][0]}: you are now ${FRIENDS[k][2][l][1]}`); } }
-  for (const [t, , x] of rows) if (t === 'Badges' && x.kind === 'earned') { const s = now.series[x.name].b; prizes.push(seal('coin earned', crest(s), tint(s))); lines.push(`You finished all of ${x.name}`); }
+  for (const [t, , x] of rows) if (t === 'Badges' && x.kind === 'earned') { const s = now.series[x.name].b; prizes.push(seal('coin earned', crest(s), tint(s))); lines.push(`You finished all of ${x.name}`); set = seriesLines(x.name); }
   for (const g in now.genres) { const l = step(now.genres[g], LEVELS); if (l > step(before.genres[g] || 0, LEVELS)) { prizes.push(seal(`shield ${metal(l + 1)}`, GENRES[g])); lines.push(`${LEVELS[l][1]} in ${field(g)}`); } }
   for (const w in now.worlds) { const l = step(now.worlds[w], RUNGS.map((x) => [x])); if (l > step(before.worlds[w] || 0, RUNGS.map((x) => [x]))) { prizes.push(seal(`gem6 ${worldMetal(l + 1)}`, face(w, l))); lines.push(`${w}: you are now ${WORLDS[w][3][l]}`); } }
   if (!b && !prizes.length) return; // ticking off an old book is not an event
   if (b) prizes.push(stamp(b));
   const s = b?.series && now.series[b.series], after = b && nextOf(b), n = after && !isRead(after) ? after : null;
-  party(lines.shift() || (b && timesRead(b) > 1 ? 'Lovely to see you again' : 'Another one finished!'), prizes, `${lines.slice(0, 5).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
-${!b && first ? `<p class="soft">See how you like ${esc(first.title)}. The badge is yours either way.</p>` : ''}${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up && b ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}`, true);
+  party(lines.shift() || (b && timesRead(b) > 1 ? 'Lovely to see you again' : 'Another one finished!'), prizes, `${set}${lines.slice(0, 5).map((x) => `<p><strong>${esc(x)}</strong></p>`).join('')}${b ? `<p>${esc(b.title)}${timesRead(b) > 1 ? `, read ${times(timesRead(b))}` : ' gets its stamp'}</p>` : ''}
+${!b && first ? `<p class="soft">See how you like ${esc(first.title)}. The badge is yours either way.</p>` : ''}${s && s.read < s.all ? `<div class="gain"><span>${esc(s.name)}</span>${fill(before.series[b.series].read, s.read, s.all)}<small>${s.read} of ${s.all}</small></div>` : ''}${up && b ? `<div class="gain"><span>${up[1]}</span>${fill(before.n, now.n, up[0])}<small>${now.n} of ${up[0]}</small></div>` : ''}${n ? `<p class="soft">Next up: ${esc(n.title)}</p>` : ''}${b ? `<p><button type="button" class="plain" data-do="felt" data-v="${esc(done[1])}">Write how it felt</button></p>` : ''}`, true);
 }
 function foundersParty() {
   const t = tally(), r = step(t.n, RANKS), won = [...db.Badges.values()].filter((b) => b.kind === 'legacy').length;
@@ -825,7 +838,7 @@ const waiting = () => [...db.Quotes.values()].filter((q) => found_(q) && !kept_(
 /** One pair of speech marks around it, unless the line has its own inside. */
 const marks = (t) => { const x = String(t).trim(), core = x.replace(/^["“]|["”]$/g, ''); return /["“”]/.test(core) ? /^["“]/.test(x) ? esc(x) : `“${esc(x)}”` : `“${esc(core)}”`; };
 const likeIt = (q) => `<button type="button" class="heart" data-k="fave-${esc(q.id)}" data-do="fave" data-v="${esc(q.id)}" ${press(!!q.fave)} aria-label="A favourite">${icon('g-hearts')}</button>`;
-const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>Page ${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button>${likeIt(q)}</figcaption></figure>`; };
+const quoteBlock = (q, whole) => { const b = db.Books.get(q.book_id); return `<figure class="quote${String(q.text).length > 220 ? ' long' : ''}" style="--g:${b ? tint(b) : COLOURS[0]}"><blockquote>${marks(q.text)}</blockquote>${q.why ? `<p class="why">${esc(q.why)}</p>` : ''}<figcaption>${whole && b ? `<button type="button" class="plain" data-k="qb-${esc(q.id)}" data-do="open" data-v="${esc(b.id)}">${esc(b.title)}</button>` : ''}${q.page ? `<span>${/^\d/.test(q.page) ? 'Page ' : ''}${esc(q.page)}</span>` : ''}<button type="button" class="plain" data-k="qe-${esc(q.id)}" data-do="editquote" data-v="${esc(q.id)}">Change</button>${likeIt(q)}</figcaption></figure>`; };
 /** A new quote every minute, in a shuffled order that goes through all of them. Favourites are in it twice. */
 let onShow = {};
 function quoteNow() {
@@ -848,10 +861,56 @@ function quoteStrip() {
   return q ? `<div class="tip today-quote"><p data-q="${esc(q.id)}">${quoteLine(q)}</p>${likeIt(q)}<button type="button" class="round" data-k="quoteoff" data-do="quoteoff" aria-label="Put the quotes away for today">${icon('x')}</button></div>` : '';
 }
 let onlyFaves = false, liked = null; // liked: as it was when she opened the page, so nothing jumps while she taps
+/* ---------- the quote wall: blank until she pins something, and hers to arrange ---------- */
+const pinned = () => [...db.Quotes.values()].filter((q) => q.pin && kept_(q)).sort((a, b) => spot(a)[1] - spot(b)[1] || spot(a)[0] - spot(b)[0]);
+/** Where a note hangs: how far across, in percent, and how far down, in pixels. */
+const spot = (q) => { const [x, y] = String(q.pin).split(',').map(Number); return [Math.max(0, Math.min(100, x || 0)), Math.max(0, Math.min(6000, y || 0))]; };
+function freeSpot() {
+  const l = pinned().map(spot);
+  for (let y = 20; ; y += 210) for (const x of [3, 34, 66, 97]) if (!l.some(([a, b]) => Math.abs(a - x) < 24 && Math.abs(b - y) < 180)) return `${x},${y}`;
+}
+const unquoted = (t) => String(t).replace(/^["“]+|["”]+$/g, '');
+function wallPage() {
+  const l = pinned(), deep = Math.max(0, ...l.map((q) => spot(q)[1])) + 300;
+  return `<section class="wallroom"><div class="tools"><h2>Your quote wall</h2><div class="row"><button type="button" data-k="front" data-do="front" data-v="shelves">${icon('book')}Shelves</button><button type="button" class="main" data-k="pinone" data-do="pinone">${icon('plus')}Pin a quote</button></div></div>
+<div class="board" style="min-height:max(${l.length ? deep : 0}px,calc(100dvh - 210px))">${l.map((q) => { const [x, y] = spot(q), b = db.Books.get(q.book_id), n = String(q.text).length; return `<button type="button" class="note${n > 160 ? ' long' : ''}" data-k="note-${esc(q.id)}" data-do="note" data-v="${esc(q.id)}" style="--x:${x};--y:${y}px;--g:${b ? tint(b) : COLOURS[0]};--turn:${mix(q.id) % 7 - 3}deg"><i></i><span>${esc(unquoted(q.text))}</span><small>${esc(b?.title)}</small></button>`; }).join('') || `<div class="blank">${LINES.place('board', { notes: [] }, 'A blank wall, all yours')}<p class="soft">Pin a quote you like, then drag it wherever you want it.</p></div>`}</div></section>`;
+}
+function pinOne() {
+  const l = [...db.Quotes.values()].filter((q) => kept_(q) && !q.pin).sort((a, b) => (b.fave || 0) - (a.fave || 0) || String(b.added || '').localeCompare(String(a.added || ''))), el = $('#quoting');
+  el.innerHTML = `<h2 id="quotingname">Pin a quote</h2>${l.length ? `<ul class="desk">${l.map((q) => `<li><p>${marks(q.text)} <span class="soft">${esc(db.Books.get(q.book_id)?.title)}</span></p><button type="button" data-do="pin" data-v="${esc(q.id)}">Pin it</button></li>`).join('')}</ul>` : `<p>${pinned().length ? 'Every quote you have is on the wall already.' : 'You have no quotes yet.'} Write one down and it can go up too.</p>`}<div class="row foot"><button type="button" data-do="endquote">Close</button><button type="button" class="main" data-do="newquote">Write a new one</button></div>`;
+  el.showModal();
+}
+function openNote(id) {
+  const q = db.Quotes.get(id), b = db.Books.get(q.book_id), el = $('#quoting');
+  el.innerHTML = `<h2 id="quotingname">${esc(b?.title || 'A quote')}</h2><blockquote class="letter">${marks(q.text)}</blockquote>${q.why ? `<p class="soft">${esc(q.why)}</p>` : ''}<div class="row"><button type="button" class="main" data-do="endquote">Close</button><button type="button" data-do="unpin" data-v="${esc(id)}">Take it down</button></div>`;
+  el.showModal();
+}
+/* A note follows the finger, and hangs where it is let go. On a phone the notes stand in a column instead. */
+let held_ = null, justMoved = -1e9;
+document.addEventListener('pointerdown', (e) => {
+  const el = e.isPrimary && e.button === 0 && e.target.closest?.('.note'); if (!el || getComputedStyle(el).position !== 'absolute') return;
+  held_ = { el, x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop, on: false };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!held_) return;
+  const { el, x, y, left, top } = held_, dx = e.clientX - x, dy = e.clientY - y;
+  if (!held_.on) { if (Math.hypot(dx, dy) < 7) return; held_.on = true; el.classList.add('lifted'); el.setPointerCapture?.(e.pointerId); }
+  const wall = el.parentElement, room = wall.clientWidth - el.offsetWidth;
+  held_.to = [room > 0 ? Math.max(0, Math.min(100, (left + dx) / room * 100)) : 0, Math.max(8, top + dy)];
+  el.style.setProperty('--x', held_.to[0]); el.style.setProperty('--y', `${held_.to[1]}px`);
+  if (held_.to[1] + el.offsetHeight + 24 > wall.clientHeight) wall.style.minHeight = `${held_.to[1] + el.offsetHeight + 60}px`;
+});
+for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () => {
+  const h = held_; held_ = null; if (!h?.on) return;
+  justMoved = performance.now(); h.el.classList.remove('lifted');
+  change('Quotes', h.el.dataset.v, { pin: h.to.map((n) => Math.round(n * 10) / 10).join(',') });
+});
+/** On the Quotes page, the wall is seen from across the room, and is the way in. */
+const wall = () => { const l = pinned(); return `<div class="pinned">${LINES.place('board', { notes: l.slice(0, 12).map((q) => `“${unquoted(q.text)}” ${db.Books.get(q.book_id)?.title || ''}`) }, l.length ? 'Your quote wall. Touch a note to read it.' : 'Your quote wall is blank. Pin the first one.')}<p><button type="button" data-k="front" data-do="front" data-v="wall">Go to the wall</button></p></div>`; };
 function quotes() {
   const all = [...db.Quotes.values()].filter(kept_), fave = (q) => liked.has(q.id); liked ||= new Set(all.filter((q) => q.fave).map((q) => q.id));
   const l = all.filter((q) => !onlyFaves || q.fave || fave(q)).sort((a, b) => fave(b) - fave(a) || String(b.added).localeCompare(String(a.added)) || (a.id < b.id ? 1 : -1));
-  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><div class="row">${onlyFaves || all.some((q) => q.fave) ? `<button type="button" data-k="onlyfaves" data-do="onlyfaves" ${press(onlyFaves)}>${icon('g-hearts')}Favourites</button>` : ''}<button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div></div>${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : onlyFaves ? '<p class="soft">No favourites yet. Tap the heart on a quote you love.</p>' : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
+  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><div class="row">${onlyFaves || all.some((q) => q.fave) ? `<button type="button" data-k="onlyfaves" data-do="onlyfaves" ${press(onlyFaves)}>${icon('g-hearts')}Favourites</button>` : ''}<button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div></div>${wall()}${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : onlyFaves ? '<p class="soft">No favourites yet. Tap the heart on a quote you love.</p>' : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
 }
 /** The form sits outside the page, so a sync can never wipe what she is typing. */
 function askQuote(b, q) {
@@ -861,13 +920,15 @@ function askQuote(b, q) {
 <div class="row"><button class="main">Save</button><button type="button" data-do="endquote">Cancel</button>${q ? `<button type="button" class="plain" data-do="dropquote" data-v="${esc(q.id)}">Remove</button>` : ''}</div></form>`;
   el.showModal(); $(b ? 'textarea' : 'input', el).focus();
 }
+let pinNext = false; // a quote written from the wall goes straight up
 function saveQuote(t, d) {
   const b = d.book ? db.Books.get(d.book) : books().find((x) => plain(x.title) === plain(d.title));
   if (!b) { $('.error', t).textContent = 'Pick a book from the list.'; return; }
   if (!d.text) return;
   const id = t.dataset.id, fields = { text: d.text, page: d.page || null, why: d.why || null };
-  change('Quotes', id || 'q' + crypto.randomUUID(), id ? fields : { book_id: b.id, ...fields, state: 'hers', added: today() }, id ? 'Quote changed.' : undefined);
-  if (!id) say('On your quote wall.');
+  change('Quotes', id || 'q' + crypto.randomUUID(), id ? fields : { book_id: b.id, ...fields, state: 'hers', added: today(), ...(pinNext ? { pin: freeSpot() } : {}) }, id ? 'Quote changed.' : undefined);
+  if (!id) say(pinNext ? 'Pinned to your wall.' : 'Kept with your quotes.');
+  pinNext = false;
   $('#quoting').close();
 }
 /** Wikiquote, asked politely: which pages exist first, fifty at a time, and then only those. */
@@ -949,7 +1010,7 @@ async function seekQuotes() {
   const me = quest = { on: true, t0: Date.now(), note: 'Asking Wikiquote which books it knows…', got: 0 }, show = () => { if (route().view === 'dad' && !typing()) draw(); else showJobs(); };
   show();
   try {
-    const taken = new Set([...db.Quotes.values()].filter((q) => q.text && (q.state === 'hers' || q.state === 'yes' || q.fave && found_(q))).map((q) => bare(q.text))), stands = new Set(), seen = new Set();
+    const taken = new Set([...db.Quotes.values()].filter((q) => q.text && (q.state === 'hers' || q.state === 'yes' || (q.fave || q.src === 'Claude') && found_(q))).map((q) => bare(q.text))), stands = new Set(), seen = new Set();
     // of two copies, the one she has read comes first, or its quotes would wait for the other
     const l = books().sort((a, b) => isRead(b) - isRead(a)).filter((b) => { const k = bare(b.title) + surname(b); if (seen.has(k) || !b.author || b.genre === 'Picture book') return false; seen.add(k); return true; });
     const names = [...new Set(l.flatMap((b) => [clean(b.title), b.series && clean(b.series), writer(b)]).filter(Boolean))], real = new Map(), pages = new Map();
@@ -972,14 +1033,14 @@ async function seekQuotes() {
       if (found.length) save();
     }
     // after a full search, whatever an earlier one put in and this one would not is taken out
-    if (me.on) for (const q of db.Quotes.values()) if (found_(q) && !q.fave && !stands.has(q.id)) write('Quotes', q.id, { state: 'old' }, true);
+    if (me.on) for (const q of db.Quotes.values()) if (found_(q) && !q.fave && q.src !== 'Claude' && !stands.has(q.id)) write('Quotes', q.id, { state: 'old' }, true);
     me.note = `${me.on ? 'Done' : 'Stopped'}. ${me.got ? `${me.got} new ${me.got === 1 ? 'quote' : 'quotes'} found.` : 'Nothing new was found.'}`;
   } catch (x) { me.note = `${/^Wikiquote/.test(x.message) ? x.message : 'Wikiquote could not be reached.'} ${me.got ? 'What was found is saved. ' : ''}Try again in a few minutes.`; }
   me.on = false; save(); syncSoon(); show();
 }
 function quoteDesk() {
   const l = waiting(), on = [...db.Quotes.values()].filter((q) => kept_(q) && q.state !== 'hers').length;
-  return `<h3>Famous quotes</h3><p>Looks in <a href="https://en.wikiquote.org" target="_blank" rel="noopener">Wikiquote</a> for famous, wise and deep lines, up to three a book. Many books will have none. There is nothing to sort: a quote joins her wall once she has read the book, so no ending is given away.</p>${quest?.note ? `<p role="status">${esc(quest.note)}</p>` : ''}${on || l.length ? `<p><strong>${on} on her wall. ${l.length} waiting for her to finish the book.</strong></p>` : ''}<p><button type="button" data-k="seek" data-do="seek">${quest?.on ? 'Stop' : 'Look for quotes'}</button></p>`;
+  return `<h3>Famous quotes</h3><p>Finds lines on <a href="https://en.wikiquote.org" target="_blank" rel="noopener">Wikiquote</a>. Each one shows once she has read the book.</p>${quest?.note ? `<p role="status">${esc(quest.note)}</p>` : ''}${on || l.length ? `<p><strong>${on} on her wall. ${l.length} waiting for her to finish the book.</strong></p>` : ''}<p><button type="button" data-k="seek" data-do="seek">${quest?.on ? 'Stop' : 'Look for quotes'}</button></p>`;
 }
 /* ---------- what to read next: my guess, bent towards what her own scores and rereads say ---------- */
 const sized = (b) => { const t = tagsOf(b); return b.pages ? b.pages <= 200 ? 'quick' : b.pages >= 400 ? 'big' : '' : t.includes('Quick read') ? 'quick' : t.includes('Big book') ? 'big' : ''; };
@@ -1013,17 +1074,63 @@ function ready() {
   return l;
 }
 const bookTile = (b, says, extra = '') => `<li><button type="button" class="cover" style="${paint(b)}" data-k="nr-${esc(b.id)}" data-do="open" data-v="${esc(b.id)}" aria-label="${esc(b.title)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</button><div><strong>${esc(b.title)}</strong><p class="soft">${esc(says)}</p>${extra}</div></li>`;
+/** Loved books she has not opened for two months. */
+function oldFriends() {
+  const recent = (b) => finishes(b)[0]?.finished > dayBack(60);
+  return books().filter((b) => state(b) === 'Read' && b.genre !== 'Picture book' && !recent(b) && (b.rating >= 8 || timesRead(b) > 1)).sort((x, y) => (y.rating ?? 8) + timesRead(y) * .4 - (x.rating ?? 8) - timesRead(x) * .4);
+}
 function nextRead() {
   const t = taste(), all = ready().map(([b, begun]) => ({ b, begun, n: suits(b, t) + mood.m.reduce((n, m) => n + ((val(b, m) ?? 0) - 5) * .8, 0) })).filter(({ b }) => mood.m.every((m) => (val(b, m) ?? 0) >= 6) && (!mood.size || sized(b) === mood.size)).sort((x, y) => y.n - x.n), at = all.length ? mood.skip % all.length : 0, three = all.slice(at, at + 3);
   const chip = (k, v, w, on) => `<button type="button" class="chip" data-k="${k}-${v}" data-do="${k}" data-v="${v}" ${press(on)}>${w}</button>`;
-  const recent = (b) => finishes(b)[0]?.finished > dayBack(60), old = books().filter((b) => state(b) === 'Read' && b.genre !== 'Picture book' && !recent(b) && (b.rating >= 8 || timesRead(b) > 1)).sort((x, y) => (y.rating ?? 8) + timesRead(y) * .4 - (x.rating ?? 8) - timesRead(x) * .4);
+  const old = oldFriends();
   const picks = old.filter((b, i) => !b.series || old.findIndex((x) => x.series === b.series) === i).filter((b, i, l) => l.slice(0, i).filter((x) => writer(x) && writer(x) === writer(b)).length < 3).slice(0, 8), going = ready().filter(([, begun]) => begun).map(([b]) => b).sort((x, y) => suits(y, t) - suits(x, t)).slice(0, 8);
   const wish = [...db.Wishlist.values()].filter((w) => wished(w)).sort((x, y) => (y.want || 0) - (x.want || 0) || (y.match || 0) - (x.match || 0)).slice(0, 4);
-  return `<section class="nextread"><h2>What are you in the mood for?</h2><div class="row moods">${METERS.map(([m, w]) => chip('mood', m, w, mood.m.includes(m))).join('')}<span class="gap"></span>${chip('size', 'quick', 'Something quick', mood.size === 'quick')}${chip('size', 'big', 'A big one', mood.size === 'big')}</div>
+  return `<section class="nextread"><div class="tools"><h2>What are you in the mood for?</h2><a class="button" href="#trips">${icon('bag')}${openTrip() ? 'Your trip' : 'Pack for a trip'}</a></div><div class="row moods">${METERS.map(([m, w]) => chip('mood', m, w, mood.m.includes(m))).join('')}<span class="gap"></span>${chip('size', 'quick', 'Something quick', mood.size === 'quick')}${chip('size', 'big', 'A big one', mood.size === 'big')}</div>
 ${three.length ? `<ul class="picks">${three.map(({ b, begun }) => bookTile(b, why(b, t, begun), `<p class="code">${esc(codeOf(b))}</p><div class="row"><button type="button" class="main" data-k="go-${esc(b.id)}" data-do="startbook" data-v="${esc(b.id)}">Start it</button><button type="button" class="plain" data-k="nn-${esc(b.id)}" data-do="notnow" data-v="${esc(b.id)}">Not now</button></div>`)).join('')}</ul>${all.length > 3 ? `<p><button type="button" data-k="more3" data-do="more3">Show me three others</button> <span class="soft">${all.length} could suit you</span></p>` : ''}` : `<p class="soft">Nothing unread fits all of that. Take one choice away.</p>`}
 ${going.length ? `<h2>Carry on a series</h2><ul class="shelfy">${going.map((b) => bookTile(b, `${b.series}, book ${b.num}`)).join('')}</ul>` : ''}
 ${picks.length ? `<h2>Old friends to visit again</h2><ul class="shelfy">${picks.map((b) => bookTile(b, timesRead(b) > 1 ? `Read ${times(timesRead(b))}` : `You gave it ${b.rating}`)).join('')}</ul>` : ''}
 ${wish.length ? `<h2>From your wishlist</h2><ul class="wishes">${wish.map((w) => wishTile(w)).join('')}</ul><p><a href="#wishlist">See the whole wishlist</a></p>` : ''}</section>`;
+}
+/* ---------- packing for a trip ---------- */
+const openTrip = () => [...db.Trips.values()].find((t) => t.name && !t.done);
+const inTrip = (t, f) => split(t[f]).filter((id) => db.Books.has(id));
+/** What to take: today's book and the one after it, then books she should love, and one old friend in between. */
+function forTrip(taken) {
+  const t = taste(), l = [], add = (b, says) => { if (b && !taken.includes(b.id) && !l.some(([x]) => x.id === b.id)) l.push([b, says]); }, now = books().filter((b) => state(b) === 'Reading');
+  now.forEach((b) => add(b, 'You are reading it now')); now.forEach((b) => { const n = nextOf(b); if (n && state(n) === 'Unread') add(n, `Comes after ${b.title}`); });
+  const fresh = ready().map(([b, begun]) => [b, begun, suits(b, t)]).sort((x, y) => y[2] - x[2]).slice(0, 12), old = oldFriends();
+  fresh.forEach(([b, begun], i) => { add(b, why(b, t, begun)); if (i % 4 === 2) add(old[(i - 2) / 4], 'An old friend'); });
+  return l;
+}
+const howMany = (days) => Math.max(2, Math.min(10, Math.ceil(days / 2) + 1));
+function trips() {
+  const t = openTrip(), past = [...db.Trips.values()].filter((x) => x.name && x.done).sort((a, b) => b.done.localeCompare(a.done));
+  const before = past.length ? `<h2>Trips so far</h2><ul class="log">${past.map((x) => { const left = inTrip(x, 'packed').filter((id) => !inTrip(x, 'home').includes(id)); return `<li>${esc(x.name)}, home on ${niceDate(x.done)}, ${count(inTrip(x, 'packed').length)}${left.length ? `<p>Not back: ${esc(left.map((id) => db.Books.get(id).title).join(', '))}</p>` : ''}</li>`; }).join('')}</ul>` : '';
+  if (!t) return `<section class="trip"><h2>Pack for a trip</h2><form id="tripform" class="panel stack"><label>Where are you going?<input name="name" required maxlength="60"></label><div class="two"><label>How many days?<input name="days" type="number" min="1" max="90" value="5" required></label><label>Leaving on, if you know<input name="leaves" type="date"></label></div><p><button class="main">Choose the books</button></p></form>${before}</section>`;
+  const all = inTrip(t, 'books'), back = t.stage === 'home', on = inTrip(t, back ? 'home' : 'packed'), list = back ? inTrip(t, 'packed') : all, want = howMany(t.days || 5), ideas = back ? [] : forTrip(all).slice(0, 4), done = list.filter((id) => on.includes(id));
+  const line = (id) => { const b = db.Books.get(id), ok = on.includes(id); return `<li><button type="button" class="tick" data-k="tp-${esc(id)}" data-do="triptick" data-v="${esc(id)}" ${press(ok)} aria-label="${esc(b.title)}: ${back ? 'back home' : 'packed'}">${ok ? icon('check') : ''}</button><div><strong>${esc(b.title)}</strong><p class="soft">${back ? 'Goes back to' : 'Find it at'} ${esc(codeOf(b))}</p></div>${back ? '' : `<button type="button" class="plain" data-k="to-${esc(id)}" data-do="tripout" data-v="${esc(id)}">Leave it</button>`}</li>`; };
+  return `<section class="trip"><div class="tools"><h2>${esc(t.name)} <small>${t.days} ${t.days === 1 ? 'day' : 'days'}${t.leaves ? `, from ${niceDate(t.leaves)}` : ''}</small></h2><button type="button" class="plain" data-k="tripdrop" data-do="tripdrop">Call it off</button></div>
+<div class="tripgrid"><div>${LINES.place('suitcase', { titles: done.slice(0, 12).map((id) => db.Books.get(id).title) }, back ? `${done.length} of ${list.length} back home` : list.length ? `${done.length} of ${list.length} packed` : 'Your suitcase is empty')}</div>
+<div class="panel"><h3>${back ? 'Back on the shelves?' : 'Going with you'}</h3>${list.length ? `<ul class="packing">${list.map(line).join('')}</ul>` : `<p class="soft">Pick some books below. About ${want} would be right for this trip.</p>`}
+${back ? `<p class="row"><button type="button" class="main" data-k="tripdone" data-do="tripdone">${done.length === list.length ? 'All home' : 'Finish without the rest'}</button><button type="button" class="plain" data-k="tripstage" data-do="tripstage" data-v="">Still travelling</button></p>` : done.length ? `<p class="row"><button type="button"${done.length === list.length ? ' class="main"' : ''} data-k="tripstage" data-do="tripstage" data-v="home">We are coming home</button></p>` : ''}</div></div>
+${back ? '' : `<h2>Good ones to take <small>${all.length >= want ? 'you have enough, but one more never hurts' : `${want - all.length} more would do`}</small></h2><ul class="shelfy">${ideas.map(([b, says]) => bookTile(b, says, `<button type="button" data-k="ti-${esc(b.id)}" data-do="tripin" data-v="${esc(b.id)}">Take it</button>`)).join('')}</ul><form id="tripadd" class="row"><input name="title" list="triptitles" required autocomplete="off" placeholder="Or type any title" aria-label="Another book to take"><datalist id="triptitles">${books().filter((b) => !all.includes(b.id)).map((b) => `<option value="${esc(b.title)}">`).join('')}</datalist><button>Take it</button></form>`}${before}</section>`;
+}
+function setTrip(f, id, on, words) { const t = openTrip(), l = split(t[f]).filter((x) => x !== id); change('Trips', t.id, { [f]: (on ? [...l, id] : l).join(';') || null, ...(f === 'books' && !on ? { packed: split(t.packed).filter((x) => x !== id).join(';') || null } : {}) }, words); }
+
+/* ---------- the year in books ---------- */
+let yearShown = '';
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+function yearPage() {
+  const log = [...db.Reads.values()].filter((r) => /^\d{4}-\d\d-\d\d$/.test(r.finished || '') && db.Books.has(r.book_id)).sort((a, b) => a.finished.localeCompare(b.finished)), years = [...new Set([...log.map((r) => r.finished.slice(0, 4)), today().slice(0, 4)])].sort(), y = years.includes(yearShown) ? yearShown : years[years.length - 1], at = years.indexOf(y);
+  const l = log.filter((r) => r.finished.startsWith(y)), read = l.map((r) => db.Books.get(r.book_id)), each = [...new Set(read)], counts = MONTHS.map((_, m) => l.filter((r) => Number(r.finished.slice(5, 7)) === m + 1).length), pages = read.filter((b) => b.pages), sum = pages.reduce((n, b) => n + Number(b.pages), 0) || 0, long = [...pages].sort((a, b) => b.pages - a.pages)[0];
+  const best = each.filter((b) => b.rating >= 8).sort((a, b) => b.rating - a.rating || timesRead(b) - timesRead(a)).slice(0, 3), kinds = Object.entries(each.reduce((o, b) => { if (b.genre) o[b.genre] = (o[b.genre] || 0) + 1; return o; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3), again = l.filter((r) => finishes(db.Books.get(r.book_id)).some((x) => x.finished < r.finished) || Number(db.Books.get(r.book_id).before) > 0).length, sets = [...db.Badges.values()].filter((b) => b.kind === 'earned' && String(b.got).startsWith(y)), notes = l.filter((r) => r.felt), days = [...readDays()].filter((d) => d.startsWith(y)).length;
+  const go_ = (n, w) => years[at + n] ? `<button type="button" class="round${n < 0 ? ' flip' : ''}" data-k="year${n}" data-do="year" data-v="${years[at + n]}" aria-label="${w}">${icon('next')}</button>` : '', fact = (n, w) => `<li><strong>${n}</strong><span>${w}</span></li>`;
+  return `<section class="year"><div class="tools"><h2>Your ${y} in books</h2><div class="row">${go_(-1, 'The year before')}${go_(1, 'The year after')}</div></div>
+${l.length ? `<div class="yeargrid"><div>${LINES.place('months', { counts, words: MONTHS.map((m, i) => `${m}: ${counts[i] ? count(counts[i]) : 'none'}`) }, 'Touch a month')}</div><ul class="facts">${fact(l.length, l.length === 1 ? 'book finished' : 'books finished')}${sum ? fact(sum.toLocaleString('en-GB'), pages.length < read.length ? `pages, in the ${pages.length} whose length is known` : 'pages') : ''}${days ? fact(days, days === 1 ? 'day with a book' : 'days with a book') : ''}${again ? fact(again, again === 1 ? 'old friend read again' : 'old friends read again') : ''}${sets.length ? fact(sets.length, `series finished: ${esc(sets.map((b) => b.name).join(', '))}`) : ''}${long ? fact(esc(long.pages), `pages in the longest, ${esc(long.title)}`) : ''}</ul></div>
+${best.length ? `<h2>The ones you loved most</h2><ul class="shelfy">${best.map((b) => bookTile(b, `You gave it ${b.rating}`)).join('')}</ul>` : ''}
+${kinds.length ? `<h2>What you read most</h2><ul class="facts kinds">${kinds.map(([g, n]) => fact(n, esc(field(g)))).join('')}</ul>` : ''}
+${notes.length ? `<h2>In your own words</h2><div class="wall-of">${notes.map((r) => `<figure class="quote"><blockquote>${esc(r.felt)}</blockquote><figcaption>${esc(db.Books.get(r.book_id).title)}</figcaption></figure>`).join('')}</div>` : ''}` : '<p class="soft">Nothing finished yet this year. The first book you finish starts the stacks.</p>'}
+${log[0]?.finished.slice(0, 4) === y && log[0].finished.slice(5) > '01-31' ? `<p class="soft">Finish dates have been kept since ${niceDate(log[0].finished)}, so books from before then are not counted here.</p>` : ''}</section>`;
 }
 /* ---------- the wishlist ---------- */
 const WISH = [['In cart', 'On the way'], ['To buy', 'Wished for'], ['Upcoming', 'Not out yet'], ['Later', 'For later']];
@@ -1034,7 +1141,7 @@ let scout = null; // {on, n, of} while covers for the wishlist are looked up
 async function wishCovers() {
   if (scout?.on) return;
   const l = [...db.Wishlist.values()].filter((w) => wished(w) && (!w.cover || w.cover === 'none' && w.status === 'Upcoming')), me = scout = { on: true, t0: Date.now(), n: 0, of: l.length, got: 0 };
-  const show = () => { if (['dad', 'wishlist', 'next'].includes(route().view) && !typing() && !$('details[open] select')) draw(); else showJobs(); };
+  const show = () => { if (['dad', 'wishlist', 'next'].includes(route().view) && !typing() && !$('.wishes details[open]')) draw(); else showJobs(); };
   let lost = 0;
   for (const w of l) {
     if (!me.on) break;
@@ -1052,12 +1159,15 @@ async function wishCovers() {
   if (l.length && lost < 3) say(me.got ? `${me.got} wishlist ${me.got === 1 ? 'cover' : 'covers'} found.` : 'No new wishlist covers this time.');
 }
 /** One book or a series, and how long the series is. A plus means more are still coming. */
-const sizeOf = (w) => { const n = String(w.books ?? ''), grows = n.endsWith('+'); return w.type !== 'Series' ? w.type === 'Single book' ? 'Single book' : '' : !n ? 'Series' : grows ? `Series, ${parseInt(n)} so far` : `Series of ${n}`; };
+const sizeOf = (w) => { const n = String(w.books ?? ''), grows = n.endsWith('+'); return w.type !== 'Series' ? w.type === 'Single book' ? 'Single book' : '' : !n ? 'Series' : grows ? `Series, ${parseInt(n)} so far` : `Series of ${esc(n)}`; };
 const wishFace = (w) => `<div class="cover wcover${picture(w.cover) ? '' : ' plain'}" style="--g:${COLOURS[[...w.title].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % COLOURS.length, 7)]}">${icon('book')}<span>${esc(w.title)}</span><small>No cover yet</small>${front(w)}</div>`;
+const wishBtn = (w, to, words) => `<button type="button" data-k="wm-${esc(w.id)}-${to}" data-do="movewish" data-v="${esc(w.id)}" data-to="${to}">${words}</button>`;
+/** Up or down to the next list, in the order the lists stand on the page. */
+const arrow = (w, by) => { const to = WISH[WISH.findIndex(([s]) => s === w.status) + by], words = to && `Move to ${to[1]}`; return `<button type="button" class="arrow" data-k="wm-${esc(w.id)}-${by}" data-do="movewish" data-v="${esc(w.id)}" ${to ? `data-to="${to[0]}" title="${words}" aria-label="${esc(w.title)}: ${words.toLowerCase()}"` : `disabled aria-label="No list ${by < 0 ? 'above' : 'below'}"`}>${icon(by < 0 ? 'up' : 'down')}</button>`; };
 function wishTile(w) {
   const q = encodeURIComponent(`${w.title} ${w.author || ''}`), best = METERS.map(([m, x]) => [w[m] ?? 0, x]).filter(([v]) => v >= 8).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, x]) => x);
-  return `<li>${wishFace(w)}<div><strong>${esc(w.title)}</strong><p class="soft">${esc(w.author)}</p>${sizeOf(w) ? `<p class="size">${sizeOf(w)}</p>` : ''}${w.notes ? `<p>${esc(w.notes)}</p>` : ''}${best.length ? `<p class="bests">${best.map((x) => `<span>${x}</span>`).join('')}</p>` : ''}
-<details><summary>Move or look up</summary><div class="row"><select data-k="ws-${esc(w.id)}" data-wish="${esc(w.id)}" aria-label="Where ${esc(w.title)} stands">${options([...WISH.map(([s, x]) => [s, x]), ['Got it', 'It has arrived'], ['Dropped', 'Take it off']], w.status)}</select><a class="button" href="https://www.amazon.in/s?k=${q}&i=stripbooks" target="_blank" rel="noopener">Amazon</a><a class="button" href="https://www.goodreads.com/search?q=${q}" target="_blank" rel="noopener">Goodreads</a>${picture(w.cover) ? `<button type="button" class="plain" data-k="wc-${esc(w.id)}" data-do="wrongcover" data-v="${esc(w.id)}">Wrong cover</button>` : ''}</div></details></div><div class="side"><button type="button" class="heart" data-k="want-${esc(w.id)}" data-do="want" data-v="${esc(w.id)}" ${press(w.want)} aria-label="${esc(w.title)}: ${w.want ? 'one you really want' : 'mark as one you really want'}">${icon('g-hearts')}</button>${w.match ? `<span class="match" title="How well it should suit you">${esc(w.match)}</span>` : ''}</div></li>`;
+  return `<li>${wishFace(w)}<div><strong>${esc(w.title)}</strong><p class="soft">${esc(w.author)}</p>${sizeOf(w) ? `<p class="size">${sizeOf(w)}</p>` : ''}${w.notes && !(w.books && /^\d+ books$/.test(w.notes)) ? `<p>${esc(w.notes)}</p>` : ''}
+<div class="look"><a href="https://www.amazon.in/s?k=${q}&i=stripbooks" target="_blank" rel="noopener">Amazon</a><a href="https://www.goodreads.com/search?q=${q}" target="_blank" rel="noopener">Goodreads</a><details><summary>More</summary>${best.length ? `<p class="bests">Strong on ${esc(best.join(', ').toLowerCase())}</p>` : ''}<div class="row">${wishBtn(w, 'Got it', 'It has arrived')}${wishBtn(w, 'Dropped', 'Take it off')}${picture(w.cover) ? `<button type="button" class="plain" data-k="wc-${esc(w.id)}" data-do="wrongcover" data-v="${esc(w.id)}">Wrong cover</button>` : ''}</div></details></div></div><div class="side"><button type="button" class="heart" data-k="want-${esc(w.id)}" data-do="want" data-v="${esc(w.id)}" ${press(w.want)} aria-label="${esc(w.title)}: ${w.want ? 'one you really want' : 'mark as one you really want'}">${icon('g-hearts')}</button>${w.match ? `<span class="match" title="How well it should suit you">${esc(w.match)}</span>` : ''}${arrow(w, -1)}${arrow(w, 1)}</div></li>`;
 }
 function wishlist() {
   const l = [...db.Wishlist.values()].filter(wished), hot = l.filter((w) => w.want);
@@ -1065,6 +1175,32 @@ function wishlist() {
   return `<section class="wishpage"><div class="tools"><h2>Wishlist <small>${count(l.length)}${hot.length ? `, ${hot.length} you really want` : ''}</small></h2><button type="button" class="main" data-k="addwish" data-do="addwish">${icon('plus')}Add a wish</button></div>${!scout?.on && l.some((w) => !w.cover) ? `<p style="margin-bottom:12px"><button type="button" data-k="wishcovers" data-do="wishcovers">Find the covers</button></p>` : ''}<div class="row">${METERS.map(([m, w]) => `<button type="button" class="chip" data-k="wg-${m}" data-do="wishmood" data-v="${m}" ${press(wishGenre === m)}>${w}</button>`).join('')}</div>
 ${WISH.map(([s, w]) => part(w, l.filter((x) => x.status === s && show(x)))).join('') || '<p class="soft">Nothing here yet. Add the first book you would love to have.</p>'}</section>`;
 }
+/** Her own words at the end of a book, if she feels like it. They come back to her a year later. */
+function askFelt(id) {
+  const r = db.Reads.get(id), b = db.Books.get(r.book_id), el = $('#quoting');
+  $('#party').close();
+  el.innerHTML = `<form id="feltform" data-id="${esc(id)}"><h2 id="quotingname">How did it leave you feeling?</h2><p class="soft">${esc(b?.title)}</p><label>In your own words<textarea name="felt" rows="4" maxlength="1000">${esc(r.felt)}</textarea></label><p class="soft">It stays with this book, and comes back to you in a year.</p><div class="row"><button class="main">Save</button><button type="button" data-do="endquote">Not now</button></div></form>`;
+  el.showModal(); $('textarea', el).focus();
+}
+/** What she wrote a year ago, or two, or five, shown on the shelves for a week. */
+function yearAgo() {
+  if (store.get('feltoff') === today()) return;
+  const now = today();
+  for (const r of db.Reads.values()) {
+    if (!r.felt || !/^\d{4}-\d\d-\d\d$/.test(r.finished || '')) continue;
+    for (let i = 0; i < 7; i++) { const d = dayBack(i), n = d.slice(0, 4) - r.finished.slice(0, 4); if (n > 0 && d.slice(5) === r.finished.slice(5)) return { r, n, b: db.Books.get(r.book_id) }; }
+  }
+}
+function feltStrip() {
+  const m = yearAgo();
+  return m?.b ? `<div class="tip felt"><p>${m.n === 1 ? 'A year' : `${m.n} years`} ago you finished <strong>${esc(m.b.title)}</strong> and left yourself a note.</p><button type="button" data-k="letter" data-do="letter" data-v="${esc(m.r.id)}">Open it</button><button type="button" class="round" data-k="feltoff" data-do="feltoff" aria-label="Put this away for today">${icon('x')}</button></div>` : '';
+}
+function letter(id) {
+  const r = db.Reads.get(id), el = $('#quoting');
+  el.innerHTML = `<h2 id="quotingname">A note from you</h2><p class="soft">${esc(db.Books.get(r.book_id)?.title)}, ${niceDate(r.finished)}</p>${LINES.place('envelope', {}, 'Touch the envelope to open it')}<blockquote class="letter" hidden>${esc(r.felt)}</blockquote><div class="row"><button type="button" class="main" data-do="endquote">Close</button><button type="button" data-do="openletter">Open it</button></div>`;
+  el.showModal(); LINES.draw();
+}
+document.addEventListener('opened', (e) => { const d = e.target.closest('dialog'), t = $('.letter', d); setTimeout(() => { e.target.nextElementSibling.textContent = ''; t.hidden = false; $('[data-do=openletter]', d)?.remove(); move(t, [{ opacity: 0, transform: 'translateY(10px)' }, {}], { duration: 500 }); }, 650); });
 function askWish() {
   const el = $('#quoting');
   el.innerHTML = `<form id="wishform"><h2 id="quotingname">Add a wish</h2><label>Title<input name="title" required maxlength="200"></label><label>Author, if you know<input name="author" maxlength="200"></label><div class="two"><label>One book or a series?<select name="type">${options([['Single book', 'One book'], ['Series', 'A series']], 'Single book')}</select></label><label>How many books?<input name="books" type="number" min="1" max="200" placeholder="For a series"></label></div><label>Why you want it<input name="notes" maxlength="200"></label><label>Where does it go?<select name="status">${options([['To buy', 'Wished for: we would like to have it'], ['In cart', 'On the way: already ordered'], ['Upcoming', 'Not out yet: waiting for it to come out'], ['Later', 'For later: when I am a bit older']], 'To buy')}</select></label><div class="row"><button class="main">Add it</button><button type="button" data-do="endquote">Cancel</button></div></form>`;
@@ -1099,7 +1235,7 @@ const saveName = (n) => {
 };
 const linked = () => `<div class="row"><button type="button" class="main" data-k="sync" data-do="syncnow">${icon('sync')}Sync now</button></div>
 <h3>Add another device</h3>${showQr ? `<div class="qr">${qrCode(pairLink())}</div><ol><li>On the tablet or phone, open the camera and point it at this code.</li><li>Open the link in Chrome.</li><li>Tap "Link this device".</li></ol><p class="soft">Anyone with this code can open the library, so don't share a picture of it.</p><div class="row"><button type="button" data-k="copy" data-do="copylink">Copy the link instead</button><button type="button" data-k="qr" data-do="qr">Hide the code</button></div>` : '<p>Show a code here, then scan it with the tablet or phone.</p><div class="row"><button type="button" data-k="qr" data-do="qr">Show the code</button></div>'}
-<h3>Backups</h3><p id="lastsave"><strong>Last backup: ${lastSave ? esc(saveName(lastSave)) : lastSave === '' ? 'none yet' : 'checking the sheet…'}</strong></p><p>The sheet saves a copy before the first change of each day, and keeps the last 14.</p><div class="row"><button type="button" data-k="backup" data-do="backup"${waitFor === 'Backing up' ? ' disabled' : ''}>${waitFor === 'Backing up' ? 'Backing up…' : 'Back up now'}</button>${saves ? '' : '<button type="button" data-k="saves" data-do="saves">Show the backups</button>'}</div>
+<h3>Backups</h3><p id="lastsave"><strong>Last backup: ${lastSave ? esc(saveName(lastSave)) : lastSave === '' ? 'none yet' : 'checking the sheet…'}</strong></p><p>One copy is saved each day, and the last 14 are kept.</p><div class="row"><button type="button" data-k="backup" data-do="backup"${waitFor === 'Backing up' ? ' disabled' : ''}>${waitFor === 'Backing up' ? 'Backing up…' : 'Back up now'}</button>${saves ? '' : '<button type="button" data-k="saves" data-do="saves">Show the backups</button>'}</div>
 ${saves ? saves.length ? `<ul class="saves">${saves.map((n) => `<li><span>${esc(saveName(n))}</span>${sure === n ? `<div class="stack"><p><strong>Put the whole library back to this copy?</strong> Changes made since then will be undone on every device. The library as it is now is saved first, so you can come back.</p><div class="row"><button type="button" class="main holdit" data-k="yes" data-hold="restore" data-do="held" data-v="${esc(n)}"><span>Hold to restore</span></button><button type="button" data-k="no" data-do="sure" data-v="">Cancel</button></div></div>` : `<button type="button" data-k="r-${esc(n)}" data-do="sure" data-v="${esc(n)}">Restore</button>`}</li>`).join('')}</ul>` : '<p class="soft">No backups yet. The first is made with the first change.</p>' : ''}`;
 /** Asks the sheet for something only it can do, and says so plainly when it can't. */
 async function request(body, done) {
@@ -1117,8 +1253,17 @@ async function restore(name) {
 const offer = () => `<div class="panel stack"><h2>Link this device?</h2><p>The library will open here with all its books, and changes will be shared with the other devices.</p><p class="error" role="alert"></p><div class="row"><button type="button" class="main" data-k="link" data-do="linkit">Link this device</button><button type="button" data-do="nolink">Not now</button></div></div>`;
 /** Claude's scores, one book to a line: id|title|six meters|overall|tags. Nothing is changed unless every line is right. */
 function readScores(text) {
-  const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = []; let wishes = false;
-  for (const line of text.split('\n').map((l) => l.trim()).filter(Boolean)) {
+  const known = new Set(Object.values(TAGS).flat()), seen = new Set(), rows = []; let wishes = false, quoted = false;
+  const here = new Set([...db.Quotes.values()].filter((q) => q.text && q.state !== 'no' && q.state !== 'old').map((q) => bare(q.text)));
+  for (const line of text.split('\n').map((l) => l.trim().replace(/^[-*•]\s+(?=quote\|)/, '')).filter((l) => l && (l.includes('|') || !/^\W*quote\|/m.test(text)))) {
+    if (line.startsWith('quote|')) { // a line from a book, found with Claude or by hand
+      const [, title, words, page] = line.split('|').map((x) => x.trim()), same = books().filter((x) => plain(x.title) === plain(title)), b = same.find(isRead) || same[0], t = (words || '').replace(/^["“]+|["”]+$/g, '').trim();
+      if (!b) throw new Error(`There is no book called "${title}" here, so nothing was added. Check its title in that line.`);
+      if (t.length < 8 || t.length > 600) throw new Error(`This quote is empty or too long, so nothing was added: ${line.slice(0, 60)}`);
+      const id = 'c' + mix(b.id + t).toString(36);
+      if (!here.has(bare(t)) && db.Quotes.get(id)?.state !== 'no') { here.add(bare(t)); rows.push(['Quotes', id, { book_id: b.id, text: t, page: page || null, state: 'wait', added: today(), src: 'Claude' }]); }
+      quoted = true; continue;
+    }
     if (line.startsWith('wish|')) { // a book for the wishlist; one already there only has its news brought up to date
       const [, title, author, type, status, notes, match] = line.split('|').map((x) => x.trim()), m = Number(match);
       if (!title || !WISH.some(([x]) => x === status) || !Number.isInteger(m) || m < 0 || m > 10) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
@@ -1138,19 +1283,81 @@ function readScores(text) {
     if (!b || b.title !== title || seen.has(id) || n.length !== 6 || !guess || [...n, g].some((x) => !Number.isInteger(x) || x < 0 || x > 10) || t.length > 5 || t.some((x) => !known.has(x))) throw new Error(`This line does not match the library, so nothing was changed: ${line.slice(0, 60)}`);
     seen.add(id); rows.push(['Books', id, { ...Object.fromEntries(METERS.map(([m], i) => [m, n[i]])), guess: g, tags: t.join(';') }]);
   }
+  if (!rows.length && quoted) throw new Error('Those quotes are here already, or were taken off before.');
   if (!rows.length && wishes) throw new Error('Those books are not on the wishlist, or are on the shelves already.');
   if (!rows.length) throw new Error('Paste the lines from Claude first.');
   return rows;
 }
+/* ---------- the whole library as an Excel file, made here without the internet ---------- */
+const HEADS = { id: 'Id', no: 'Sticker number', num: 'Book in series', genre: 'Kind', state: 'Read or not', before: 'Times read before the app', rating: 'Her overall', guess: "Claude's overall", isbn: 'ISBN', blurb: 'Description', stars_apple: 'Apple Books rating', votes_apple: 'Apple Books ratings, how many', stars_open: 'Open Library rating', votes_open: 'Open Library ratings, how many', fit: 'Right for her', status: 'Where it is', check: 'To check', tags: 'Tags', book_id: 'Book', why: 'Why she likes it', felt: 'How it felt', src: 'Source', fave: 'Favourite', pin: 'On her wall at', got: 'Earned on', match: 'Suits her', want: 'Hearted', books: 'Books in series', symbol: 'Symbol', review_age: 'Age to review' };
+for (const [m, name] of METERS) { HEADS[m] = `${name}, Claude`; HEADS['her_' + m] = `${name}, hers`; }
+const headOf = (k) => HEADS[k] || (k[0].toUpperCase() + k.slice(1)).replace(/_/g, ' ');
+/** [sheet name, headings, rows] for everything the library holds. */
+function tables() {
+  const SHEETS = { Books: 'Books', Reads: 'Reading log', Wishlist: 'Wishlist', Series: 'Series', Quotes: 'Quotes', Badges: 'Badges', Days: 'Reading days', Trips: 'Trips', Loans: 'Loans', ACK: 'Amar Chitra Katha' }, out = [];
+  for (const [t, name] of Object.entries(SHEETS)) {
+    // as she sees it: no quotes from unread books, no badges still to come
+    const l = [...(db[t]?.values() || [])].filter((r) => t === 'Quotes' ? kept_(r) : t === 'Badges' ? r.got : true); if (!l.length) continue;
+    const skip = ['tags_added', 'tags_removed', 'colour', 'looked', ...(t === 'Quotes' ? ['state'] : [])];
+    const keys = [...new Set(l.flatMap(Object.keys))].filter((k) => k !== 'id' && !skip.includes(k) && l.some((r) => r[k] != null && r[k] !== '')); keys.push('id');
+    const cell = (r, k) => { const v = r[k]; return k === 'book_id' ? db.Books.get(v)?.title ?? v : t === 'Trips' && ['books', 'packed', 'home'].includes(k) ? split(v).map((id) => db.Books.get(id)?.title ?? id).join(', ') : t !== 'Books' ? v : k === 'tags' ? tagsOf(r).join(', ') : k === 'state' ? state(r) : k === 'fit' ? FITS[v - 1] : k === 'cover' ? picture(v) || (v ? 'Own picture' : null) : k === 'isbn' && v ? String(v) : v; };
+    const more = t === 'Books' ? [['Sticker code', codeOf], ['Times read', timesRead]] : [];
+    out.push([name, [...more.map(([h]) => h), ...keys.map(headOf)], l.map((r) => [...more.map(([, f]) => f(r)), ...keys.map((k) => cell(r, k))])]);
+  }
+  return out;
+}
+/** A plain .xlsx: a zip, stored without squeezing, of the few files Excel needs. */
+function xlsx(sheets) {
+  const x = (v) => String(v).replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').slice(0, 32000).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`), head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', ns = 'http://schemas.openxmlformats.org/', main = `xmlns="${ns}spreadsheetml/2006/main"`;
+  const col = (n) => (n > 25 ? String.fromCharCode(64 + Math.floor(n / 26)) : '') + String.fromCharCode(65 + n % 26);
+  const cell = (v, at, bold) => v == null || v === '' ? '' : typeof v === 'number' ? `<c r="${at}"><v>${v}</v></c>` : `<c r="${at}" t="inlineStr"${bold ? ' s="1"' : ''}><is><t xml:space="preserve">${x(v === true ? 'Yes' : v === false ? 'No' : v)}</t></is></c>`;
+  const files = sheets.map(([, heads, rows], i) => [`xl/worksheets/sheet${i + 1}.xml`, `<worksheet ${main}><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols>${heads.map((h, c) => `<col min="${c + 1}" max="${c + 1}" width="${Math.min(44, Math.max(String(h).length + 4, ...rows.map((r) => String(r[c] ?? '').length + 2)))}" customWidth="1"/>`).join('')}</cols><sheetData>${[heads, ...rows].map((r, n) => `<row r="${n + 1}">${r.map((v, c) => cell(v, col(c) + (n + 1), !n)).join('')}</row>`).join('')}</sheetData><autoFilter ref="A1:${col(heads.length - 1)}${rows.length + 1}"/></worksheet>`]);
+  files.push(['[Content_Types].xml', `<Types xmlns="${ns}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
+    ['_rels/.rels', `<Relationships xmlns="${ns}package/2006/relationships"><Relationship Id="r1" Type="${ns}officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', `<workbook ${main} xmlns:r="${ns}officeDocument/2006/relationships"><sheets>${sheets.map(([n], i) => `<sheet name="${x(n)}" sheetId="${i + 1}" r:id="r${i + 1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', `<Relationships xmlns="${ns}package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="r${i + 1}" Type="${ns}officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rs" Type="${ns}officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', `<styleSheet ${main}><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf fontId="1" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`]);
+  const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? n >>> 1 ^ 0xEDB88320 : n >>> 1; return n >>> 0; }), body = [], index = []; let at = 0;
+  const rec = (...f) => { const b = new Uint8Array(f.reduce((n, [size]) => n + size, 0)), d = new DataView(b.buffer); let o = 0; for (const [size, v] of f) { size === 2 ? d.setUint16(o, v, true) : d.setUint32(o, v, true); o += size; } return b; };
+  for (const [name, text] of files) {
+    const n = new TextEncoder().encode(name), b = new TextEncoder().encode(head + text); let crc = ~0; for (const c of b) crc = crc >>> 8 ^ crcs[(crc ^ c) & 255]; crc = ~crc >>> 0;
+    const same = [[2, 20], [2, 0x800], [2, 0], [2, 0], [2, 33], [4, crc], [4, b.length], [4, b.length], [2, n.length], [2, 0]], h = rec([4, 0x04034b50], ...same);
+    body.push(h, n, b); index.push(rec([4, 0x02014b50], [2, 20], ...same, [2, 0], [2, 0], [2, 0], [4, 0], [4, at]), n); at += h.length + n.length + b.length;
+  }
+  const size = index.reduce((n, b) => n + b.length, 0);
+  return new Blob([...body, ...index, rec([4, 0x06054b50], [2, 0], [2, 0], [2, files.length], [2, files.length], [4, size], [4, at], [2, 0])], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function toExcel() {
+  const l = tables(), a = document.createElement('a'), name = String(db.Settings.get('library_name')?.value || 'Library').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Library';
+  a.href = URL.createObjectURL(xlsx(l)); a.download = `${name} ${today()}.xlsx`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+  say(`Excel file made, with ${l[0][2].length} books. Look in your downloads.`);
+}
+/** What to ask Claude for one series or one book. The answer goes into the box beside it. */
+function quotePrompt(what) {
+  const l = books().filter((b) => plain(b.series) === plain(what)), list = l.length ? inOrder(l[0].series) : books().filter((b) => plain(b.title) === plain(what)).slice(0, 1);
+  if (!list.length) return '';
+  const titles = [...new Map(list.map((b) => [plain(b.title), b])).values()];
+  return `Please find famous quotes from these books for a wall of quotes at home:
+${titles.map((b) => `- ${b.title}${b.author ? `, by ${b.author}` : ''}`).join('\n')}
+
+Choose lines people really quote: wise, deep or very famous, and good to live by even for someone who has not read the book. No small talk, no plot, and nothing that gives an ending away.
+Search the web, and use a line only if you can confirm its exact words and that it is from that book, not from a film. Never fill a gap from memory. If a book has no such line, leave it out.
+Up to five lines a book, each one or two sentences.
+
+Answer with these lines only, nothing before or after, and keep each book's title exactly as written above:
+quote|Book title|The words|Chapter or page, if known`;
+}
 const dad = () => offered && !window.SEED ? offer() : db ? dadCards(dadText()) : dadText();
 const dadCards = (html) => { const [top, ...parts] = html.slice(html.indexOf('<h2>'), html.lastIndexOf('</div>')).split('<h3>'); return `<div class="dadpage"><div class="dadtop">${top}</div><div class="dadgrid">${parts.map((x) => `<section class="panel stack"><h3>${x}</section>`).join('')}</div></div>`; };
-const dadText = () => `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>This is the trial copy. It holds all ${books().length} books, so you can both try the app before it is set up on her devices. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
+const dadText = () => `<div class="panel stack"><h2>For Dad</h2>${window.SEED ? `<p>A trial copy with all ${books().length} books. Nothing here reaches the Google Sheet.</p><p><button type="button" data-do="reset">Start the trial again</button></p>` : `
 <p>${link ? `Connected. ${queue.length ? 'Some changes are still waiting to go.' : 'Everything is saved to the sheet.'}${lastSync ? ` Last synced ${clock(lastSync)}.` : ''}` : 'This browser is not linked yet. On a device that already opens the library, go to For Dad and press "Show the code". Scan it with a tablet or phone, or press "Copy the link instead" and paste that link in this browser\'s address bar.'}</p>
 ${link ? linked() : ''}<details><summary>${link ? 'Change the web app link' : 'Setting up the library for the very first time?'}</summary><form id="connect"><label>Web app link<input name="url" type="url" required autocomplete="off" value="${esc(link?.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label><p class="error" role="alert"></p><div class="row"><button class="main">${link ? 'Connect again' : 'Connect'}</button></div></form></details>`}
-${db ? `<h3>Covers</h3><p>Real front covers, found one row at a time. ${books().filter((b) => picture(b.cover)).length} of ${books().length} books have one.</p><p class="row"><a class="button" href="#covers">Find covers</a><button type="button" data-k="wishcovers" data-do="wishcovers">${scout?.on ? 'Stop' : 'Wishlist covers'}</button></p>` : ''}
-${db ? `<h3>Book details</h3><p>Pages, year, ISBN, a short description and other readers' ratings, from Apple Books and Open Library. ${books().filter((b) => b.looked).length} of ${books().length} books looked up. It takes about 20 minutes. Keep this page open, and stop whenever you like.</p>${dig ? `<p role="status">${dig.on ? `Looking up ${dig.n + 1} of ${dig.of}…` : esc(dig.note) || `Done. Something was found for ${count(dig.got)}.`}</p>` : ''}<p><button type="button" data-k="collect" data-do="collect">${dig?.on ? 'Stop' : 'Collect the details'}</button></p>` : ''}
+${db ? `<h3>Covers</h3><p>${books().filter((b) => picture(b.cover)).length} of ${books().length} books have a front cover.</p><p class="row"><a class="button" href="#covers">Find covers</a><button type="button" data-k="wishcovers" data-do="wishcovers">${scout?.on ? 'Stop' : 'Wishlist covers'}</button></p>` : ''}
+${db ? `<h3>Book details</h3><p>${books().filter((b) => b.looked).length} of ${books().length} books looked up, for pages, year, ISBN and other readers' ratings.${dig?.on ? ' Keep this page open.' : ''}</p>${dig ? `<p role="status">${dig.on ? `Looking up ${dig.n + 1} of ${dig.of}…` : esc(dig.note) || `Done. Something was found for ${count(dig.got)}.`}</p>` : ''}<p><button type="button" data-k="collect" data-do="collect">${dig?.on ? 'Stop' : 'Collect the details'}</button></p>` : ''}
 ${db ? quoteDesk() : ''}
-${db ? '<h3>Add from Claude</h3><form id="addscores" class="stack"><label>Paste what Claude prepared: scores, symbols or new books for the wishlist. Her own scores are never changed.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
+${db ? `<h3>Quotes from Claude</h3><form id="askquotes" class="stack"><label>A series or one book<input name="what" list="quotable" required autocomplete="off" placeholder="Start typing"></label><datalist id="quotable">${[...new Set(books().map((b) => b.series).filter(Boolean)), ...books().map((b) => b.title)].map((x) => `<option value="${esc(x)}">`).join('')}</datalist><p class="error" role="alert"></p><p><button>Copy the prompt</button></p></form><p class="soft">Paste it into Claude. Then paste the answer under "Add from Claude".</p>` : ''}
+${db ? '<h3>Add from Claude</h3><form id="addscores" class="stack"><label>Paste what Claude prepared. Her own scores never change.<textarea name="text" rows="4" required spellcheck="false"></textarea></label><p class="error" role="alert"></p><p><button>Add them</button></p></form>' : ''}
+${db ? '<h3>Excel copy</h3><p>The whole library in one file. It is only a copy: changes made in it do not come back here.</p><p><button type="button" data-k="excel" data-do="excel">Download for Excel</button></p>' : ''}
 ${db ? '<h3>Name of the library</h3><form id="rename" class="row"><input name="name" maxlength="40" required aria-label="Name of the library" value="' + esc(db.Settings.get('library_name')?.value) + '" style="flex:1;width:auto"><button>Save</button></form>' : ''}<p class="soft" style="margin-top:26px;font-size:15px">Pictures: <a href="https://game-icons.net" target="_blank" rel="noopener">Game Icons</a> by Lorc, Delapouite and others (CC BY 3.0), Fluent Emoji by Microsoft and Phosphor Icons (MIT).</p></div>`;
 
 /* ---------- actions ---------- */
@@ -1282,7 +1489,7 @@ function theme(v) {
     + (l.bg === 'Own' ? `<label class="hue">Slide to a colour<input type="range" min="0" max="359" data-k="hue" value="${o.h}"></label><div class="group"><button type="button" data-k="own-light" data-do="owndark" data-v="" ${press(!o.dark)}>Light</button><button type="button" data-k="own-dark" data-do="owndark" data-v="1" ${press(o.dark)}>Dark</button></div>` : '')
     + '<h3>Extras</h3>' + extra('lights', !!l.lights, 'Warm lights') + extra('snow', !!l.snow, 'Snow') + `<button type="button" data-k="sound" data-do="sound" ${press(!quiet())}>Sounds</button>`;
 }
-/** One soft wooden tick for each tooth of the cog, made on the spot. */
+/** One soft wooden tick for each notch of the row, made on the spot. */
 const quiet = () => store.get('quiet') ?? matchMedia('(pointer: coarse)').matches; // a tablet starts silent, for reading in bed
 let speaker = null, touched = 0;
 addEventListener('pointerdown', () => { touched = performance.now(); }, true); addEventListener('wheel', () => { touched = performance.now(); }, { passive: true });
@@ -1353,9 +1560,20 @@ const DO = {
   wishcovers: () => { if (scout?.on) { scout.on = false; showJobs(); } else wishCovers(); }, wrongcover: (v) => change('Wishlist', v, { cover: 'none' }, 'Cover taken off.'),
   want: (v) => { const w = db.Wishlist.get(v); change('Wishlist', v, { want: w.want ? null : 1 }, w.want ? 'Back with the others.' : 'One you really want.'); }, wishmood: (v) => { wishGenre = wishGenre === v ? '' : v; draw(); }, addwish: askWish,
   fave: (v) => { const on = !db.Quotes.get(v).fave; change('Quotes', v, { fave: on ? 1 : null }, on ? 'One of your favourites.' : 'Not a favourite any more.'); }, onlyfaves: () => { onlyFaves = !onlyFaves; liked = null; draw(); },
+  excel: toExcel,
+  // the button chooses the room, and the library opens in that room from then on
+  front: (v) => { const first = (store.get('opens') || 'shelves') !== v; store.set('opens', v); go(v); scrollTo(0, 0); if (first) say(v === 'wall' ? 'The library opens on your wall now.' : 'The library opens on the shelves now.'); },
+  pinone: pinOne, newquote: () => { $('#quoting').close(); pinNext = true; askQuote(); }, note: (v) => { if (performance.now() - justMoved > 350) openNote(v); },
+  pin: (v, e) => { const b = e.target.closest('button'); change('Quotes', v, { pin: freeSpot() }); b.disabled = true; b.textContent = 'Pinned'; }, unpin: (v) => { $('#quoting').close(); change('Quotes', v, { pin: null }, 'Taken down. It is still with your quotes.'); },
+  seriesbadge: showSeries, letter, openletter: (v, e) => $('.lines', e.target.closest('dialog')).dispatchEvent(new Event('openup')), year: (v) => { yearShown = v; draw(); },
+  tripin: (v) => setTrip('books', v, true, `${db.Books.get(v).title} is going with you.`), tripout: (v) => setTrip('books', v, false, `${db.Books.get(v).title} stays at home.`),
+  triptick: (v) => { const t = openTrip(), f = t.stage === 'home' ? 'home' : 'packed', on = !split(t[f]).includes(v); setTrip(f, v, on, on ? f === 'home' ? 'Back home.' : 'Packed.' : 'Not yet.'); },
+  tripstage: (v) => change('Trips', openTrip().id, { stage: v || null }, v ? 'Tick each book as it goes back on its shelf.' : 'Still travelling.'), tripdone: () => change('Trips', openTrip().id, { done: today() }, 'Welcome home.'), tripdrop: () => change('Trips', openTrip().id, { name: null }, 'The trip is called off.'),
+  felt: askFelt, feltoff: () => { store.set('feltoff', today()); draw(); },
+  movewish: (v, e) => moveWish(v, e.target.closest('button').dataset.to),
   morequotes: (v) => moreQuotes(db.Books.get(v)),
   takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
-  addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => $('#quoting').close(),
+  addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => { pinNext = false; $('#quoting').close(); },
   dropquote: (v) => { $('#quoting').close(); change('Quotes', v, { state: 'no' }, 'Quote removed.'); }, quoteoff: () => { store.set('quoteoff', today()); draw(); },
   seek: () => { if (quest?.on) quest.on = false; else seekQuotes(); },
   collect: () => { if (dig?.on) { dig.on = false; dig.note = 'Stopped. Press the button again to carry on.'; draw(); } else collect(); },
@@ -1594,12 +1812,12 @@ function lean(books) {
   books.classList.add('sliding'); books.style.setProperty('--lean', `${Math.max(-4, Math.min(4, v * 2.4)).toFixed(1)}deg`);
   clearTimeout(books.rest); books.rest = setTimeout(() => { books.style.setProperty('--lean', '0deg'); books.rest = setTimeout(() => books.classList.remove('sliding'), 420); }, 90);
 }
-/** The bar shows how much of the row is in view, and hides when all of it is. Its teeth drive the cog. */
+/** The bar shows how much of the row is in view, and hides when all of it is. It ticks as it goes, like a ratchet. */
 function rail(books) {
   const r = books.parentElement.querySelector('.rail'), part = books.clientWidth / books.scrollWidth;
   if (!r) return;
   r.hidden = part > .995; r.firstElementChild.style.cssText = `width:${part * 100}%;left:${books.scrollLeft / books.scrollWidth * 100}%`;
-  const teeth = books.scrollLeft * part / 11 / (Math.PI / 4), cog = r.lastElementChild; cog.style.rotate = `${teeth * 45}deg`;
+  const teeth = books.scrollLeft * part / 11 / (Math.PI / 4);
   if (books.tooth != null && Math.round(teeth) !== books.tooth) tick(); books.tooth = Math.round(teeth);
 }
 const rails = () => document.querySelectorAll('.shelf > .books:not(.leaving)').forEach(rail);
@@ -1636,13 +1854,13 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
-  if (e.target.dataset.wish) return moveWish(e.target.dataset.wish, e.target.value);
   if (e.target.dataset.k === 'p-move') { const s = e.target.value, l = [...picked]; if (s) { picked = null; changeAll(l.map((id) => ['Books', id, { shelf: s }]), `${count(l.length)} moved to ${shortShelf(s)}.`); } return; }
   if (e.target.dataset.k === 'times') return setTimes(Number(e.target.value));
   // a book in a known series takes that series' genre
   if (e.target.name === 'series' && e.target.form?.id === 'edit') { const s = books().find((b) => b.series === e.target.value.trim()); if (s) { e.target.form.genre.value = s.genre; if (!editing && s.shelf && !e.target.form.shelf.value) e.target.form.shelf.value = s.shelf; if (!e.target.form.author.value) e.target.form.author.value = s.author || ''; } }
 });
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches?.('li[data-do]')) return e.target.click();
   if ($('#party').open || $('#quoting').open) return;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches?.('input,textarea') && undos.length) { e.preventDefault(); return DO.undo(); }
   const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
@@ -1672,9 +1890,17 @@ document.addEventListener('submit', async (e) => {
     if (known && tagsOf(current()).includes(known)) return say(`It already has ${known}.`);
     setTag(current(), known || tag);
   } else if (t.id === 'quoteform') saveQuote(t, d);
+  else if (t.id === 'tripform') change('Trips', 't' + crypto.randomUUID(), { name: d.name, days: Math.max(1, Math.min(90, Math.round(Number(d.days)) || 5)), leaves: d.leaves || null }, `Now choose the books for ${d.name}.`);
+  else if (t.id === 'tripadd') { const b = books().find((x) => plain(x.title) === plain(d.title)); if (b) setTrip('books', b.id, true, `${b.title} is going with you.`); else say('Pick a book from the list.'); }
+  else if (t.id === 'feltform') { if ((d.felt || '') !== (db.Reads.get(t.dataset.id).felt || '')) change('Reads', t.dataset.id, { felt: d.felt || null }, d.felt ? 'Kept with the book.' : 'Taken away.'); $('#quoting').close(); }
   else if (t.id === 'wishform') { if (!d.title) return; change('Wishlist', 'x' + crypto.randomUUID(), { title: d.title, author: d.author || null, notes: d.notes || null, type: Number(d.books) > 1 ? 'Series' : d.type, books: Number(d.books) > 1 ? d.books : null, status: d.status, want: d.status === 'To buy' ? 1 : null }); $('#quoting').close(); say('On your wishlist.'); wishCovers(); }
   else if (t.id === 'savesearch') { change('Settings', 'searches', { value: JSON.stringify({ ...searches(), [d.name]: f }) }); say(`Saved as ${d.name}.`); }
-  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows); say(`Added for ${{ Series: `${rows.length} series`, Wishlist: 'the wishlist' }[rows[0][0]] || count(rows.length)}.`); if (rows.some(([k]) => k === 'Wishlist')) wishCovers(); } catch (x) { t.querySelector('.error').textContent = x.message; } }
+  else if (t.id === 'addscores') { try { const rows = readScores(d.text); t.reset(); changeAll(rows); const late = rows.filter(([k, id]) => k === 'Quotes' && !kept_(db.Quotes.get(id))).length; say(rows[0][0] === 'Quotes' ? `Added ${rows.length} ${rows.length === 1 ? 'quote' : 'quotes'}.${late ? ` ${late} will show once the book is read.` : ''}` : `Added for ${{ Series: `${rows.length} series`, Wishlist: 'the wishlist' }[rows[0][0]] || count(rows.length)}.`); if (rows.some(([k]) => k === 'Wishlist')) wishCovers(); } catch (x) { t.querySelector('.error').textContent = x.message; } }
+  else if (t.id === 'askquotes') {
+    const words = quotePrompt(d.what), err = t.querySelector('.error'); err.textContent = words ? '' : 'Pick a series or a book from the list.'; if (!words) return;
+    try { await navigator.clipboard.writeText(words); say('Copied. Now paste it into Claude.'); }
+    catch { err.innerHTML = `Copying is blocked here. Copy this instead:<textarea rows="6" readonly>${esc(words)}</textarea>`; $('textarea', err).select(); }
+  }
   else if (t.id === 'rename') { change('Settings', 'library_name', { value: d.name }, 'Name saved.'); }
   else if (t.id === 'connect') {
     const btn = $('button.main', t), err = $('.error', t); btn.disabled = true; btn.textContent = 'Connecting…'; err.textContent = '';
@@ -1700,6 +1926,7 @@ function arrive() {
   const b = db && route().view === 'shelves' && db.Books.get(route().id), show = b ? turnTo(b) : null;
   if (route().id) away = true;
   draw(); show?.(); greet();
+  if (route().view === 'wall') document.querySelectorAll('.note').forEach((n, i) => move(n, [{ opacity: 0, translate: '0 -26px', rotate: '-14deg' }, { opacity: 1, rotate: '6deg', offset: .6 }, {}], { duration: 620, delay: Math.min(i, 14) * 60, fill: 'backwards' }));
 }
 addEventListener('hashchange', arrive);
 addEventListener('online', sync); addEventListener('offline', status);
@@ -1712,7 +1939,8 @@ const kept = window.SEED || store.get('data');
 if (kept) load(kept);
 if (window.SEED) { found(); save(); }
 takeOffer();
-if (db && (route().id || route().view === 'dad')) arrive(); else draw();
+if (db && !location.hash && store.get('opens') === 'wall') history.replaceState(null, '', '#wall');
+if (db && (route().id || ['dad', 'wall'].includes(route().view))) arrive(); else draw();
 sync();
 if (!window.SEED && 'serviceWorker' in navigator) {
   // a new version takes over by itself, unless she is in the middle of typing; everything else is already saved
