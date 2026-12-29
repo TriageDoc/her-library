@@ -267,7 +267,7 @@ const SORTS = {
 const searches = () => { try { return JSON.parse(db.Settings.get('searches')?.value || '{}'); } catch { return {}; } };
 
 /* ---------- drawing ---------- */
-const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add', 'trips', 'year', 'wall', 'series'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
+const route = () => { const [v, id] = location.hash.slice(1).split('/'); return { view: ['shelves', 'books', 'trophies', 'quotes', 'next', 'wishlist', 'dad', 'covers', 'add', 'trips', 'year', 'wall', 'series', 'charts'].includes(v) ? v : 'shelves', id: id ? decodeURIComponent(id) : '' }; };
 const options = (list, now) => list.map(([v, w]) => `<option value="${esc(v)}"${String(now) === String(v) ? ' selected' : ''}>${esc(w)}</option>`).join('');
 const press = (on) => `aria-pressed="${!!on}"`;
 
@@ -288,7 +288,7 @@ function draw() {
   const r = route(), a = document.activeElement, keep = a?.dataset?.k, at = a?.selectionStart;
   document.querySelectorAll('.leaving').forEach((n) => n.remove());
   const scrolls = [...document.querySelectorAll('.books')].map((el) => [el.dataset.code, el.scrollLeft]);
-  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink')) n.toggleAttribute('aria-current', n.hash === '#' + ({ wall: 'shelves', series: 'wishlist' }[r.view] || r.view));
+  for (const n of document.querySelectorAll('nav a,#dadlink,#ranklink,#chartlink')) n.toggleAttribute('aria-current', n.hash === '#' + ({ wall: 'shelves', series: 'wishlist' }[r.view] || r.view));
   $('header .main').hidden = !db;
   if (!db && r.view !== 'dad') $('#main').innerHTML = welcome();
   else if (r.view === 'covers') $('#main').innerHTML = covers();
@@ -297,6 +297,7 @@ function draw() {
   else if (r.view === 'quotes') $('#main').innerHTML = quotes();
   else if (r.view === 'trophies') $('#main').innerHTML = trophies();
   else if (r.view === 'wall') $('#main').innerHTML = wallPage();
+  else if (r.view === 'charts') $('#main').innerHTML = chartsPage();
   else if (r.view === 'series') $('#main').innerHTML = seriesPage();
   else if (r.view === 'trips') $('#main').innerHTML = trips();
   else if (r.view === 'year') $('#main').innerHTML = yearPage();
@@ -311,7 +312,7 @@ function draw() {
   }
   const name = db?.Settings.get('library_name')?.value || 'Her Library';
   $('#name').hash = store.get('opens') === 'wall' ? 'wall' : 'shelves'; $('#name').textContent = name; document.title = name;
-  if (db) { const w = RANKS[step(tally().n, RANKS)]?.[1] || 'Trophies', el = $('#ranklink'); el.hidden = false; el.setAttribute('aria-label', `Trophies. Your rank: ${w}`); $('span', el).textContent = w; }
+  if (db) { const w = RANKS[step(tally().n, RANKS)]?.[1] || 'Trophies', el = $('#ranklink'); el.hidden = $('#chartlink').hidden = false; el.setAttribute('aria-label', `Trophies. Your rank: ${w}`); $('span', el).textContent = w; }
   for (const el of document.querySelectorAll('.books[data-code]')) { const x = scrolls.find(([code]) => code === el.dataset.code)?.[1] || 0; if (el.scrollLeft !== x) el.scrollLeft = x; }
   drawCard(r);
   if (keep) { const el = $(`[data-k="${CSS.escape(keep)}"]`); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); if (at != null && el.type === 'search') el.setSelectionRange(at, at); } }
@@ -451,7 +452,7 @@ ${b.blurb ? `<details class="blurb"><summary>What it's about</summary><p>${esc(b
 <h3 id="l-fit">Is it right for you?</h3>${fitBar(b)}
 <h3>How often?</h3>${readLog(b)}
 ${likeRow(b.series || b.id, b.series ? inOrder(b.series).concat(b) : [b])}
-<h3>Quotes</h3>${quotesOf(b.id).map((q) => quoteBlock(q)).join('')}<div class="row"><button type="button" data-k="addquote" data-do="addquote" data-v="${esc(b.id)}">${icon('plus')}Add a quote</button>${b.author && isRead(b) ? `<button type="button" data-k="morequotes" data-do="morequotes" data-v="${esc(b.id)}">Find more quotes</button>` : ''}</div>
+<h3>Quotes</h3>${quotesOf(b.id).map((q) => quoteBlock(q)).join('')}<div class="row"><button type="button" data-k="addquote" data-do="addquote" data-v="${esc(b.id)}">${icon('plus')}Add a quote</button>${isRead(b) ? `<button type="button" data-k="findquote" data-do="findquote" data-v="${esc(b.id)}">${icon('search')}Find a quote</button>` : ''}</div>
 <h3>Tags</h3><div class="row">${ts.map((t) => `<button type="button" class="chip" data-k="t-${esc(t)}" data-do="tagfind" data-v="${esc(t)}" title="Show every book with this tag">${esc(t)}</button>`).join('')}<button type="button" class="plain" data-k="edittags" data-do="edittags" aria-expanded="${editTags}">${editTags ? 'Done' : ts.length ? 'Change tags' : 'Add tags'}</button></div>
 ${editTags ? `<div>${Object.entries(all).map(([g, l]) => `<p class="soft" style="margin:12px 0 4px">${g}</p><div class="row">${l.map((t) => `<button type="button" class="chip" data-k="e-${esc(t)}" data-do="tag" data-v="${esc(t)}" ${press(ts.includes(t))}>${esc(t)}</button>`).join('')}</div>`).join('')}<form id="newtag" class="row"><input name="tag" maxlength="24" required aria-label="A tag of your own" placeholder="A tag of your own" style="flex:1;width:auto"><button>Add</button></form></div>` : ''}
 <h3>Where it lives</h3><p class="code">${esc(codeOf(b))}</p><p class="soft">${esc(place(b.shelf))}. ${esc(b.genre || '')}. ${b.no ? 'No. ' + esc(String(b.no).padStart(4, '0')) : 'Its number comes from the sheet'}.</p>
@@ -912,7 +913,7 @@ const wall = () => { const l = pinned(); return `<div class="pinned">${LINES.pla
 function quotes() {
   const all = [...db.Quotes.values()].filter(kept_), fave = (q) => liked.has(q.id); liked ||= new Set(all.filter((q) => q.fave).map((q) => q.id));
   const l = all.filter((q) => !onlyFaves || q.fave || fave(q)).sort((a, b) => fave(b) - fave(a) || String(b.added).localeCompare(String(a.added)) || (a.id < b.id ? 1 : -1));
-  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><div class="row">${onlyFaves || all.some((q) => q.fave) ? `<button type="button" data-k="onlyfaves" data-do="onlyfaves" ${press(onlyFaves)}>${icon('g-hearts')}Favourites</button>` : ''}<button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div></div>${wall()}${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : onlyFaves ? '<p class="soft">No favourites yet. Tap the heart on a quote you love.</p>' : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
+  return `<section class="wallpage"><div class="tools"><h2>Quotes</h2><div class="row">${onlyFaves || all.some((q) => q.fave) ? `<button type="button" data-k="onlyfaves" data-do="onlyfaves" ${press(onlyFaves)}>${icon('g-hearts')}Favourites</button>` : ''}<button type="button" data-k="findquote" data-do="findquote">${icon('search')}Find a quote</button><button type="button" class="main" data-k="addquote" data-do="addquote">${icon('plus')}Add a quote</button></div></div>${wall()}${l.length ? `<div class="wall-of">${l.map((q) => quoteBlock(q, true)).join('')}</div>` : onlyFaves ? '<p class="soft">No favourites yet. Tap the heart on a quote you love.</p>' : '<p class="soft">A line that made you laugh, shiver or read it twice. Add the first one, from any book.</p>'}</section>`;
 }
 /** The form sits outside the page, so a sync can never wipe what she is typing. */
 function askQuote(b, q) {
@@ -921,6 +922,33 @@ function askQuote(b, q) {
 <label>The words<textarea name="text" rows="5" maxlength="1500" required placeholder="A line or a whole passage">${esc(q?.text)}</textarea></label><label>Page, if you know it<input name="page" inputmode="numeric" maxlength="12" value="${esc(q?.page)}"></label><label>Why you like it<input name="why" maxlength="200" value="${esc(q?.why)}"></label><p class="error" role="alert"></p>
 <div class="row"><button class="main">Save</button><button type="button" data-do="endquote">Cancel</button>${q ? `<button type="button" class="plain" data-do="dropquote" data-v="${esc(q.id)}">Remove</button>` : ''}</div></form>`;
   el.showModal(); $(b ? 'textarea' : 'input', el).focus();
+}
+/* ---------- find a quote: she looks on a quotes site, copies a line she likes and brings it back ---------- */
+function findQuote(b) {
+  const el = $('#quoting'), q = b && encodeURIComponent(`${b.title} ${writer(b)}`.trim()), room = b && encodeURIComponent(`site:bookroo.com/quotes "${b.title}"`);
+  el.innerHTML = !b ? `<form id="findbook"><h2 id="quotingname">Find a quote</h2><label>From which book?<input name="title" list="readtitles" required autocomplete="off" placeholder="A book you have finished"></label><datalist id="readtitles">${books().filter(isRead).map((x) => `<option value="${esc(x.title)}">${esc(x.author)}</option>`).join('')}</datalist><p class="error" role="alert"></p><div class="row"><button class="main">Next</button><button type="button" data-do="endquote">Cancel</button></div></form>`
+    : `<form id="foundform" data-id="${esc(b.id)}"><h2 id="quotingname">Find a quote</h2><p class="soft">${esc(b.title)}</p><h3>1. Look for one you like</h3><div class="row"><a class="button" href="https://www.goodreads.com/quotes/search?q=${q}" target="_blank" rel="noopener">Goodreads</a><a class="button" href="https://www.google.com/search?safe=active&q=${room}" target="_blank" rel="noopener">Bookroo</a>${b.author ? `<button type="button" data-do="morequotes" data-v="${esc(b.id)}">Wikiquote</button>` : ''}</div>
+<h3>2. Copy it, come back and paste it here</h3><label class="sr" for="foundwords">The words</label><textarea id="foundwords" name="text" rows="4" maxlength="1500" required placeholder="The words you copied"></textarea><label>Page, if you know it<input name="page" inputmode="numeric" maxlength="12"></label><p class="error" role="status"></p><div class="row"><button class="main">Keep it</button><button type="button" data-do="pastequote">Paste</button><button type="button" class="plain" data-do="endquote">Close</button></div></form>`;
+  if (!el.open) el.showModal();
+}
+/** What a quotes site puts around the words goes: the marks, the author and title after a dash, tags and likes. */
+function tidyQuote(text, b) {
+  let t = String(text).split('\n').map((l) => l.trim()).filter((l) => l && !/^(tags?:|likes?$|[\d,.]+k? likes?$|share|read more|copy$)/i.test(l)).join(' ');
+  const cut = [...t.matchAll(/[―—–-]+\s*/g)].find((m) => { const tail = bare(t.slice(m.index)); return tail && (writer(b) && tail.startsWith(bare(writer(b))) || tail.startsWith(bare(b.title))) && m.index > 8; });
+  if (cut) t = t.slice(0, cut.index);
+  return t.trim().replace(/^["“”']+|["“”]+$/g, '').trim();
+}
+async function pasteQuote() {
+  const box = $('#foundwords');
+  try { box.value = tidyQuote(await navigator.clipboard.readText(), db.Books.get($('#foundform').dataset.id)); if (!box.value) $('#foundform .error').textContent = 'Nothing is copied yet.'; }
+  catch { box.focus(); $('#foundform .error').textContent = 'Press and hold in the box, then choose Paste.'; }
+}
+function keepFound(t, d) {
+  const b = db.Books.get(t.dataset.id), text = tidyQuote(d.text || '', b), note = $('.error', t);
+  if (text.length < 3) return void (note.textContent = 'Paste the words first.');
+  if (quotesOf(b.id).some((q) => bare(q.text) === bare(text))) return void (note.textContent = 'You have this one already.');
+  change('Quotes', 'q' + crypto.randomUUID(), { book_id: b.id, text, page: d.page || null, why: null, state: 'hers', added: today() });
+  t.reset(); note.textContent = 'Kept with your quotes. Paste another, or close.';
 }
 let pinNext = false; // a quote written from the wall goes straight up
 function saveQuote(t, d) {
@@ -1155,6 +1183,34 @@ ${best.length ? `<h2>The ones you loved most</h2><ul class="shelfy">${best.map((
 ${kinds.length ? `<h2>What you read most</h2><ul class="facts kinds">${kinds.map(([g, n]) => fact(n, esc(field(g)))).join('')}</ul>` : ''}
 ${notes.length ? `<h2>In your own words</h2><div class="wall-of">${notes.map((r) => `<figure class="quote"><blockquote>${esc(r.felt)}</blockquote><figcaption>${esc(db.Books.get(r.book_id).title)}</figcaption></figure>`).join('')}</div>` : ''}` : '<p class="soft">Nothing finished yet this year. The first book you finish starts the stacks.</p>'}
 ${log[0]?.finished.slice(0, 4) === y && log[0].finished.slice(5) > '01-31' ? `<p class="soft">Finish dates have been kept since ${niceDate(log[0].finished)}, so books from before then are not counted here.</p>` : ''}</section>`;
+}
+/* ---------- charts: her library in numbers. Every bar carries its own number, so nothing hangs on colour ---------- */
+const barRow = (name, words, how, inner) => `<li data-how="${esc(how)}" tabindex="0"><span>${esc(name)}</span><span class="gauge">${inner}</span><b>${words}</b></li>`;
+const barList = (l) => { const top = Math.max(...l.map(([, n]) => n), 1); return `<ul class="bars">${l.map(([w, n, how]) => barRow(w, n, how || `${w}: ${count(n)}`, n ? `<i style="width:${n / top * 100}%"></i>` : '')).join('')}</ul>`; };
+const chart = (title, note, body) => `<section class="chart"><h2>${title}</h2>${note ? `<p class="soft">${note}</p>` : ''}${body}</section>`;
+const mean = (l) => l.reduce((n, x) => n + x, 0) / l.length;
+/** Other readers' stars as a score out of ten, each source counted by its votes. */
+const others = (b) => { const l = [[b.stars_apple, b.votes_apple], [b.stars_open, b.votes_open]].filter(([s, n]) => s > 0 && n > 0).map(([s, n]) => [Number(s), Number(n)]); return l.length ? l.reduce((n, [s, v]) => n + s * v, 0) / l.reduce((n, [, v]) => n + v, 0) * 2 : null; };
+function chartsPage() {
+  const all = books(), read = all.filter(isRead), long = read.filter((b) => b.pages > 0), told = read.filter((b) => b.genre !== 'Picture book'), sum = long.reduce((n, b) => n + Number(b.pages), 0), group = (l, f) => { const o = new Map(); for (const b of l) { const k = f(b); if (k) o.set(k, [...(o.get(k) || []), b]); } return o; };
+  const fact = (n, w) => `<li><strong>${n.toLocaleString('en-IN')}</strong><span>${w}</span></li>`, sets = [...group(all, (b) => b.series).values()].filter((l) => l.length > 1 && l.every(isRead)).length;
+  const kinds = [...group(all, (b) => b.genre)].map(([g, l]) => [g, l.length, l.filter(isRead).length]).sort((a, b) => b[1] - a[1]), most = Math.max(...kinds.map(([, n]) => n), 1);
+  const authors = [...group(told, writer)].map(([w, l]) => [w, l.length]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10);
+  const scored = all.filter((b) => b.rating != null), duel = [...group(scored.filter((b) => others(b)), (b) => b.series || b.title)].map(([w, l]) => [w, mean(l.map((b) => Number(b.rating))), mean(l.map(others)), l.length]).sort((a, b) => b[1] - a[1] || b[1] - b[2] - a[1] + a[2]).slice(0, 12), low = Math.min(8, ...duel.flatMap(([, a, b]) => [Math.floor(a), Math.floor(b)])), at = (n) => (n - low) / (10 - low) * 100;
+  const loved = scored.filter((b) => b.rating >= 8), strong = METERS.map(([m, w]) => [w, loved.map((b) => val(b, m)).filter((x) => x != null)]).filter(([, l]) => l.length).map(([w, l]) => [w, Math.round(mean(l.map(Number)) * 10) / 10]).sort((a, b) => b[1] - a[1]);
+  const sizes = [['Under 100 pages', 0, 100], ['100 to 199', 100, 200], ['200 to 299', 200, 300], ['300 to 399', 300, 400], ['400 to 499', 400, 500], ['500 or more', 500, 1e9]].map(([w, a, z]) => [w, long.filter((b) => b.pages >= a && b.pages < z).length]);
+  const dated = read.filter((b) => b.year > 0), ages = [['Before 1950', 0, 1950], ...[1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020].map((y) => [`${y}s`, y, y + 10])].map(([w, a, z]) => [w, dated.filter((b) => b.year >= a && b.year < z).length]);
+  const ends = [...db.Reads.values()].filter((r) => /^\d{4}-\d\d-\d\d$/.test(r.finished || '') && db.Books.has(r.book_id)).map((r) => r.finished.slice(0, 7)), now = new Date(), months = Array.from({ length: 12 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1); return [`${MONTHS[d.getMonth()]} ${d.getFullYear()}`, ends.filter((x) => x === `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`).length]; }), first = months.findIndex(([, n]) => n);
+  return `<section class="charts"><div class="tools"><h2>Your library in charts</h2><a class="button" href="#year">Your year in books</a></div>
+<ul class="facts">${fact(read.length, `books read, of ${all.length} here`)}${sum ? fact(sum, `pages, in the ${long.length} whose length is known`) : ''}${fact(new Set(told.map(writer).filter(Boolean)).size, 'authors read')}${fact(sets, 'series with every book here read')}</ul>
+<div class="chartgrid">${chart('Kinds of books', '<span class="keys"><span><i></i>Read</span><span><i class="rest"></i>Not read yet</span></span>', `<ul class="bars">${kinds.map(([g, n, d]) => barRow(g, `${d} of ${n}`, `${g}: ${d} read, ${n - d} not read yet`, `${d ? `<i style="width:${d / most * 100}%"></i>` : ''}${n - d ? `<i class="rest" style="width:${(n - d) / most * 100}%"></i>` : ''}`)).join('')}</ul>`)}
+${authors.length ? chart('Authors you have read most', 'Books read. Picture books are left out.', barList(authors)) : ''}
+${duel.length > 2 ? chart("Your scores and other readers'", `<span class="keys"><span><i class="dot"></i>You</span><span><i class="dot ring"></i>Other readers</span></span>`, `<ul class="bars duel">${duel.map(([w, a, o, n]) => barRow(w, `${a.toFixed(1)} <small>${o.toFixed(1)}</small>`, `${w}: you ${a.toFixed(1)}, other readers ${o.toFixed(1)}, over ${count(n)} you scored`, `<i class="link" style="left:${Math.min(at(a), at(o))}%;width:${Math.abs(at(a) - at(o))}%"></i><i class="dot ring" style="left:${at(o)}%"></i><i class="dot" style="left:${at(a)}%"></i>`)).join('')}<li class="ends" aria-hidden="true"><span></span><span class="gauge"><em>${low}</em><em>10</em></span><b></b></li></ul>`) : ''}
+${loved.length > 4 ? chart('What your favourites are strong on', `Out of ten, across the ${loved.length} books you gave 8 or more.`, `<ul class="bars">${strong.map(([w, n]) => barRow(w, n.toFixed(1), `${w}: ${n.toFixed(1)} out of 10`, `<i style="width:${n * 10}%"></i>`)).join('')}</ul>`) : ''}
+${long.length > 4 ? chart('How long they are', `The ${long.length} books you have read whose length is known.`, barList(sizes)) : ''}
+${dated.length > 4 ? chart('When they were first published', `The ${dated.length} books you have read whose year is known.`, barList(ages)) : ''}
+${ends.length > 1 && first >= 0 ? chart('Books finished each month', '', barList(months.slice(first))) : ''}</div>
+${scored.length < 60 ? `<p class="soft">You have scored ${count(scored.length)}. The more you score, the more the two charts about your scores can tell you.</p>` : ''}</section>`;
 }
 /* ---------- the wishlist ---------- */
 const WISH = [['In cart', 'On the way'], ['To buy', 'Wished for'], ['Upcoming', 'Not out yet'], ['Later', 'For later']];
@@ -1620,7 +1676,7 @@ const DO = {
   felt: askFelt, feltoff: () => { store.set('feltoff', today()); draw(); },
   gap: openGap, hers: (v) => { for (const d of [$('#party'), $('#quoting')]) if (d.open) d.close(); go('shelves/' + encodeURIComponent(v)); }, towish: () => { for (const d of [$('#party'), $('#quoting')]) if (d.open) d.close(); go('wishlist'); }, gapis: (v, e) => gapIs(v, e.target.closest('button').dataset.to), track: (v) => { const on = tracked(v, inOrder(v)); change('Series', seriesId(v), { name: v, track: on ? 'no' : 'yes' }, on ? `${v} is no longer tracked.` : `${v} is tracked again.`); },
   movewish: (v, e) => moveWish(v, e.target.closest('button').dataset.to),
-  morequotes: (v) => moreQuotes(db.Books.get(v)),
+  morequotes: (v) => { $('#quoting').close(); moreQuotes(db.Books.get(v)); }, findquote: (v) => findQuote(v && db.Books.get(v)), pastequote: pasteQuote,
   takequote: (v, e) => { const b = e.target.closest('button'), text = b.dataset.text; change('Quotes', 'm' + mix(v + text).toString(36), { book_id: v, text, state: 'yes', added: today(), src: 'Wikiquote' }); b.disabled = true; b.textContent = 'Added'; },
   addquote: (v) => askQuote(v && db.Books.get(v)), editquote: (v) => { const q = db.Quotes.get(v); askQuote(db.Books.get(q.book_id), q); }, endquote: () => { pinNext = false; $('#quoting').close(); },
   dropquote: (v) => { $('#quoting').close(); change('Quotes', v, { state: 'no' }, 'Quote removed.'); }, quoteoff: () => { store.set('quoteoff', today()); draw(); },
@@ -1951,6 +2007,8 @@ document.addEventListener('submit', async (e) => {
     if (known && tagsOf(current()).includes(known)) return say(`It already has ${known}.`);
     setTag(current(), known || tag);
   } else if (t.id === 'quoteform') saveQuote(t, d);
+  else if (t.id === 'findbook') { const b = books().find((x) => isRead(x) && plain(x.title) === plain(d.title)); b ? findQuote(b) : $('.error', t).textContent = 'Pick a book you have finished from the list.'; }
+  else if (t.id === 'foundform') keepFound(t, d);
   else if (t.id === 'tripform') change('Trips', 't' + crypto.randomUUID(), { name: d.name, days: Math.max(1, Math.min(90, Math.round(Number(d.days)) || 5)), leaves: d.leaves || null }, `Now choose the books for ${d.name}.`);
   else if (t.id === 'tripadd') { const b = books().find((x) => plain(x.title) === plain(d.title)); if (b) setTrip('books', b.id, true, `${b.title} is going with you.`); else say('Pick a book from the list.'); }
   else if (t.id === 'feltform') { if ((d.felt || '') !== (db.Reads.get(t.dataset.id).felt || '')) change('Reads', t.dataset.id, { felt: d.felt || null }, d.felt ? 'Kept with the book.' : 'Taken away.'); $('#quoting').close(); }
