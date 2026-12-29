@@ -1725,6 +1725,16 @@ document.addEventListener('pointerup', (e) => {
 });
 document.addEventListener('pointercancel', () => { flick = null; });
 /* ---------- a book comes off the shelf and turns to show its cover: rest a mouse on it, or swipe it up ---------- */
+/** Covers of the books in view come down quietly beforehand, a few at a time, so a book has its cover when it is pulled out. */
+const early = new Set(), line = []; let coming = 0;
+function fetchCover(id, first) {
+  const url = picture(db?.Books.get(id)?.cover);
+  if (url && !early.has(url)) { early.add(url); first ? getCover(url, 'high') : line.push(url); }
+  while (coming < 4 && line.length) getCover(line.shift(), 'low');
+}
+function getCover(url, rush) { coming++; const i = new Image(); i.fetchPriority = rush; i.onload = i.onerror = () => { coming--; fetchCover(); }; i.src = url; }
+const inView = new IntersectionObserver((l) => { for (const x of l) if (x.isIntersecting) { inView.unobserve(x.target); fetchCover(x.target.dataset.v); } }, { rootMargin: '200px' });
+if (!navigator.connection?.saveData) new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1) (n.matches('.spine') ? [n] : n.querySelectorAll('.spine')).forEach((x) => inView.observe(x)); }).observe($('#main'), { childList: true, subtree: true });
 let pulled = null, resting = 0, lastPull = -1e9, opened = ''; // the book just clicked stays on the shelf behind its card
 function pullOut(el, touch) {
   const b = db?.Books.get(el.dataset.v);
@@ -1733,7 +1743,8 @@ function pullOut(el, touch) {
   const r = el.getBoundingClientRect(), H = Math.min(340, innerHeight * .44), W = H * .67, k = r.height / H, w = r.width / k, box = $('#pull'), clone = el.cloneNode(true); box.classList.remove('over');
   clone.removeAttribute('data-k'); clone.removeAttribute('data-do'); clone.style.cssText += `;width:${r.width}px;height:${r.height}px;max-width:none;transform:scale(${1 / k});transform-origin:0 0;margin:0`;
   box.innerHTML = `<div class="tome" style="width:${W}px;height:${H}px;transform-origin:0 50% ${-w / 2}px"><div class="cover" style="${paint(b)}">${icon(symbol(b))}<span>${esc(b.title)}</span>${front(b)}</div><div class="edge" style="width:${w}px;transform:translateZ(${-w}px) rotateY(-90deg)" aria-hidden="true"></div></div>`;
-  const tome = box.firstElementChild; $('.edge', tome).append(clone); box.hidden = false;
+  const tome = box.firstElementChild, face = $('.front', tome); $('.edge', tome).append(clone); box.hidden = false;
+  if (face && !face.complete) { face.style.opacity = 0; face.addEventListener('load', () => { face.style.opacity = ''; move(face, [{ opacity: 0 }, {}], { duration: 200 }); }, { once: true }); }
   if (touch) { tome.classList.add('held'); tome.dataset.do = 'open'; tome.dataset.v = b.id; }
   const at = (x, y, deg, s) => ({ transform: `translate3d(${x}px,${y}px,0) perspective(1500px) rotateY(${deg}deg) scale(${s})` });
   const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2 - H / 2, x1 = Math.max(24, Math.min(innerWidth - W - 24, x0 - W / 2)), y1 = Math.max(12, r.top + r.height * .42 - H);
@@ -1763,6 +1774,7 @@ document.addEventListener('pointerover', (e) => {
   if (e.pointerType !== 'mouse') return;
   const el = e.target.closest?.('.books:not(.leaving) .spine');
   if (el && el === pulled?.el) return;
+  if (el) fetchCover(el.dataset.v, true);
   putBack();
   if (el?.dataset.v === opened) return;
   opened = '';
