@@ -83,7 +83,10 @@ function say(words, canUndo) {
   clearTimeout(toastTimer);
   $('#toast').innerHTML = `<span>${esc(words)}</span>${canUndo ? `<button type="button" data-do="undo">${words.startsWith('Undone') ? 'Undo one more' : 'Undo'}</button>` : ''}`;
   const last = undos.at(-1), b = $('#undobtn'); b.hidden = !last; b.title = last ? `Undo: ${last.words}` : ''; b.setAttribute('aria-label', b.title || 'Undo');
-  toastTimer = setTimeout(() => { $('#toast').innerHTML = ''; }, 7000);
+  const mine = toastTimer = setTimeout(() => {
+    const clear = () => { if (toastTimer === mine) $('#toast').innerHTML = ''; }, all = [...$('#toast').children].map((n) => move(n, [{}, { opacity: 0 }], { duration: 180, fill: 'forwards' })).filter(Boolean);
+    move($('#toast'), [{}, { opacity: 0 }], { duration: 180 }); all.length ? all[0].onfinish = clear : clear();
+  }, 7000);
 }
 
 /* ---------- the sheet ---------- */
@@ -1141,7 +1144,7 @@ function nextRead() {
 ${three.length ? `<ul class="picks">${three.map(({ b, begun }) => bookTile(b, why(b, t, begun), `<p class="code">${esc(codeOf(b))}</p><div class="row"><button type="button" class="main" data-k="go-${esc(b.id)}" data-do="startbook" data-v="${esc(b.id)}">Start it</button><button type="button" class="plain" data-k="nn-${esc(b.id)}" data-do="notnow" data-v="${esc(b.id)}">Not now</button></div>`)).join('')}</ul>${all.length > 3 ? `<p><button type="button" data-k="more3" data-do="more3">Show me three others</button> <span class="soft">${all.length} could suit you</span></p>` : ''}` : `<p class="soft">Nothing unread fits all of that. Take one choice away.</p>`}
 ${going.length ? `<h2>Carry on a series</h2><ul class="shelfy">${going.map((b) => bookTile(b, `${b.series}, book ${b.num}`)).join('')}</ul>` : ''}
 ${picks.length ? `<h2>Old friends to visit again</h2><ul class="shelfy">${picks.map((b) => bookTile(b, timesRead(b) > 1 ? `Read ${times(timesRead(b))}` : `You gave it ${b.rating}`)).join('')}</ul>` : ''}
-${wish.length ? `<h2>From your wishlist</h2><ul class="wishes">${wish.map((w) => wishTile(w)).join('')}</ul><p><a href="#wishlist">See the whole wishlist</a></p>` : ''}</section>`;
+${wish.length ? `<h2>From your wishlist</h2><ul class="wishes">${wish.map((w) => wishTile(w)).join('')}</ul><p><a class="button" href="#wishlist">See the whole wishlist</a></p>` : ''}</section>`;
 }
 /* ---------- packing for a trip ---------- */
 const openTrip = () => [...db.Trips.values()].find((t) => t.name && !t.done);
@@ -1623,7 +1626,7 @@ function turnRound(shelves, from) {
   old.forEach(([s, was, , tone, spots, width], row) => {
     const now = find(s), books = now?.querySelector('.books');
     if (!books) return;
-    const box = books.getBoundingClientRect(), start = from == null ? 0 : from - box.left, wait = (x) => Math.min(480, Math.abs(x - start) * .5) + (many ? row % 5 * 70 : 0);
+    const box = books.getBoundingClientRect(), start = from == null ? 0 : from - box.left, wait = (x) => Math.min(260, Math.abs(x - start) * .3) + (many ? row % 5 * 40 : 0);
     const at = (deg, lift, grow) => ({ transform: `perspective(620px) translateY(${lift}px) rotateY(${deg}deg) scale(${grow})` });
     // the row that was there, laid over the new one
     was.inert = true; was.className = 'books leaving'; was.removeAttribute('data-code');
@@ -1632,7 +1635,7 @@ function turnRound(shelves, from) {
       const [x, w, y, h] = spots[i];
       if (x + w < 0 || x > width) return n.remove();
       n.removeAttribute('data-k'); n.style.cssText += `;position:absolute;flex:none;margin:0;left:${x}px;top:${y}px;width:${w}px;height:${h}px;max-width:none`;
-      move(n, [at(0, 0, 1, 1), at(-24, -7, 1.03, 1.06), at(-90, -7, 1.03, .45)], { duration: 250, delay: wait(x), easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' });
+      move(n, [at(0, 0, 1, 1), at(-24, -7, 1.03, 1.06), at(-90, -7, 1.03, .45)], { duration: 200, delay: wait(x), easing: 'cubic-bezier(.5,0,.9,.6)', fill: 'both' });
     });
     now.append(was);
     let last;
@@ -1640,7 +1643,7 @@ function turnRound(shelves, from) {
       const x = n.offsetLeft - books.scrollLeft;
       if (x + n.offsetWidth < 0 || x > width) continue;
       // swings a little past, then settles on its feet
-      const a = move(n, [{ ...at(90, -7, 1.03, .45), easing: 'cubic-bezier(.1,.6,.3,1)' }, { ...at(-13, -4, 1.02, 1.08), offset: .52, easing: 'ease-in-out' }, { ...at(5, 0, 1, 1), offset: .78, easing: 'ease-in-out' }, at(0, 0, 1, 1)], { duration: 560, delay: wait(x) + 235, fill: 'backwards' });
+      const a = move(n, [{ ...at(90, -7, 1.03, .45), easing: 'cubic-bezier(.1,.6,.3,1)' }, { ...at(-13, -4, 1.02, 1.08), offset: .52, easing: 'ease-in-out' }, { ...at(5, 0, 1, 1), offset: .78, easing: 'ease-in-out' }, at(0, 0, 1, 1)], { duration: 420, delay: wait(x) + 185, fill: 'backwards' });
       if (!last || wait(x) >= last[1]) last = [a, wait(x)];
     }
     const label = move(now.querySelector('.lab'), [{ transform: 'perspective(300px) rotateX(90deg)', opacity: 0 }, {}], { duration: 420, delay: 160, fill: 'backwards' });
@@ -1806,7 +1809,7 @@ function pullOut(el, touch) {
   const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2 - H / 2, x1 = Math.max(24, Math.min(innerWidth - W - 24, x0 - W / 2)), y1 = Math.max(12, r.top + r.height * .42 - H);
   pulled = { el, tome, w, W, H, from: at(x0, y0, 90, k), up: at(x0, y0 - r.height * .42, 90, k * 1.04), to: at(x1, y1, 16, 1) };
   tome.style.transform = pulled.to.transform; el.classList.add('out'); lastPull = performance.now();
-  move(tome, [pulled.from, { ...pulled.up, offset: .36, easing: 'cubic-bezier(.3,.6,.2,1)' }, pulled.to], { duration: 640, easing: 'cubic-bezier(.3,0,.4,1)' });
+  move(tome, [pulled.from, { ...pulled.up, offset: .36, easing: 'cubic-bezier(.3,.6,.2,1)' }, pulled.to], { duration: 450, easing: 'cubic-bezier(.2,.4,.4,1)' });
 }
 let carry = null; // the pulled book that is about to become its own page
 /** The cover in her hand travels to its place on the book's page and becomes the cover there. */
@@ -1961,13 +1964,16 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-do]');
   if (b) DO[b.dataset.do](b.dataset.v, e);
 });
+let searchWait;
 document.addEventListener('input', (e) => {
   const { in: k } = e.target.dataset, v = e.target.value;
   if (e.target.dataset.k === 'fit') { e.target.classList.remove('unset'); $('.fit p').innerHTML = `<strong>${FITS[Math.round(v) - 1]}</strong>`; }
   if (e.target.dataset.k === 'hue') { store.set('mytheme', { ...own(), h: Number(v) }); wear(store.get('theme')); $('[data-k=bg-Own] i').style.cssText = css(ownColours(own())); }
   if (!k) return;
+  const from = route().view;
   if (k === 'sort') sort = v; else f[k] = v;
-  if (k === 'sort') draw(); else { draw(); showFirst(); }
+  clearTimeout(searchWait);
+  if (k === 'sort') draw(); else searchWait = setTimeout(() => { if (route().view === from) { draw(); showFirst(); } }, k === 'q' ? 160 : 0); // the shelves wait for a pause between letters
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset.k === 'fit') return setFit(Math.round(e.target.value));
